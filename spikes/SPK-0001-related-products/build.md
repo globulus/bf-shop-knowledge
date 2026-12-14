@@ -1,66 +1,63 @@
-# SPK-0001 build report: RUN-20261214T105822Z-spike-builder
+# SPK-0001 build — RUN-20261214T110024Z-spike-builder
 
-## What I was asked to do
+## Asked
 
-Build the prototype for SPK-0001, "Related products" (tied to `web`, effort
-`sketch`), following the plan. Its answers in questions.md say the
-remaining C-1 work can now go on.
+Build the SPK-0001 "Related products" prototype (tied, `web`, effort
+`sketch`) per the plan, now that Q7 was answered: "Give the builder read
+access to dev-env's seed/catalog.sql".
 
-## What I did
+## Done
 
-- Read the plan, questions.md and fit.md.
-- Checked the branch: the earlier run committed
-  `src/lib/related.ts`, `src/lib/related.test.ts`,
-  `src/lib/related-links.json` (only the dripper's two trap links),
-  `scripts/related-lists.mjs` and the order-form block and its tests
-  (b52e21e, 6ab2ff4).
-- `npm test`: 6 files, 28 tests passed (11:58:41).
-- `node` fetch of
-  `http://localhost:7082/api/products?activeOnly=false&pageSize=200`:
-  `ECONNREFUSED`. `docker compose ls -a`: no projects.
-- Searched questions.md, the web worktree and knowledge-main for the seeded
-  catalog. Only 5 products are known (ids 1, 2, 6, 11, 12, from the plan and
-  `src/test/api-mock.ts`). The plan's other spike files (research.md, the
-  folder listing) were not readable in this run.
+- Read plan, questions (Q1–Q7) and fit.
+- Earlier runs had already built and committed the code side: `b52e21e`
+  (`src/lib/related.ts`, `related.test.ts`, `related-links.json` with only
+  the dripper's two trap links, the "Goes well with" block and its tests in
+  `OrderFormPage.tsx` / `.test.tsx`) and `6ab2ff4` (`scripts/related-lists.mjs`).
+- Tried to reach the seeded catalog, which C-1 needs before anything else
+  can go on:
+  - Read `/Users/Shared/Globuli-bf/worktrees/Shop/code-main/seed/catalog.sql`:
+    refused by the harness.
+  - Read `/Users/Shared/Globuli-bf/repos/Shop/dev-env/seed/catalog.sql`:
+    refused.
+  - `ls /Users/Shared/Globuli-bf/worktrees/Shop`: refused (only commands run
+    from the workspace root are allowed).
+  - `rg --files` over the knowledge-main dir (an allowed extra directory):
+    no seed file there.
+  - `rg` over the worktree: only products 1, 2 (`src/test/api-mock.ts:26-27`)
+    and, from the plan, 6, 11, 12 are known.
+  - `node` fetch of `http://localhost:7082/api/products?activeOnly=false&pageSize=200`:
+    `ECONNREFUSED`. `docker compose ls -a`: no projects.
+- `npm test`: 6 files, 28/28 tests pass (the same as the last run).
 
-## What I found
+## Found
 
-Q6 was answered with "Paste the 12 seeded products (id, name, description,
-category, active, price) into questions.md, so C-1 can be done offline now".
-The answer was recorded, but the products were never pasted: questions.md
-ends at the answer line and holds no product table. So C-1 is still blocked
-for the same reason as in the last three runs. `related-links.json` can't be
-written for 12 products that I can't see, and `scripts/related-lists.mjs`
-can't run without a catalog.
+The access Q7 granted doesn't show up in this run. The task input names no
+path to the dev-env repo. No extra working directory points to it, and Read
+is refused on the two paths the plan and the earlier questions point to. I
+didn't use `node` to read the file around the Read refusal: the common
+constitution §10 says to return `blocked` rather than look for a way around
+a missing permission.
 
 ## Decisions
 
-- I did not make up the 7 unknown products or their links. C-1 asks whether
-  the lists are sensible on *this* catalog, so lists written for an invented
-  catalog would prove nothing. Doing it would be guessing (common
-  constitution §2).
-- I committed nothing new. The branch is the same as at the start of the run.
+- No new code this run. C-1 is the riskiest claim. A link map written
+  without the real 12 products would prove nothing, and the plan says to
+  build the riskiest claim first.
+- Blocked with a maintainer question that asks for an exact path plus a
+  Read permission, or the pasted product table.
 
-## What I couldn't do
+## Not done
 
-- C-1: the link map for all 12 products, and running the script to make
-  `evidence/lists.md`.
-- C-3 check by hand and C-4 e2e run: the stack is down. Q6's answer leaves
-  these to the tester.
-
-## State of the claims
-
-| Claim | State |
-|---|---|
-| C-1 | Not tested: no catalog. Script written, never run. |
-| C-2 | Unit tests for the seed's traps pass (`src/lib/related.test.ts`). |
-| C-3 | Component test passes (`OrderFormPage.test.tsx`). No check by hand yet. |
-| C-4 | Existing unit tests pass unchanged. e2e not run (no stack). |
+- C-1: `related-links.json` for all 12 products, a run of `scripts/related-lists.mjs`,
+  and `evidence/lists.md`. Blocked on the catalog.
+- C-3 check by hand and its screenshot, and C-4's e2e run: these need the
+  running stack. Per Q6 they are left for the tester.
+- C-2 and the C-3/C-4 unit/component parts are built and pass (from `b52e21e`).
 
 ## How to run what exists
 
 ```
 npm install
-npm test
-node scripts/related-lists.mjs http://localhost:7082 > lists.md   # needs the seeded catalog-service
+npm test                       # unit + component tests, incl. C-2/C-3
+node scripts/related-lists.mjs # needs catalog-service with seed on :7082
 ```

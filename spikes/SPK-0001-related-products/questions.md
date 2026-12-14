@@ -69,3 +69,13 @@ At 2026-12-14 ~11:58, http://localhost:7082/api/products?activeOnly=false&pageSi
 - Give the builder read access to dev-env's seed/catalog.sql
 
 **Answer** (globulus, 2026-12-14): Give the builder read access to dev-env's seed/catalog.sql
+
+## 8. SPK-0001: Q7's answer gave the builder read access to dev-env's seed/catalog.sql, but this run can't reach it. What is the file's absolute path, and can it be added to the builder's allowed directories? Or can the 12 products be pasted into questions.md instead?
+
+The task input names no dev-env path, and no extra working directory points to it. Read was refused on /Users/Shared/Globuli-bf/worktrees/Shop/code-main/seed/catalog.sql and on /Users/Shared/Globuli-bf/repos/Shop/dev-env/seed/catalog.sql. ls outside the workspace is refused. The knowledge-main dir has no seed file. :7082 returns ECONNREFUSED and docker compose ls -a lists no projects. C-1, the riskiest claim, needs all 12 seeded products. Only ids 1, 2, 6, 11 and 12 are known. This is the fourth run blocked on this.
+
+- Add the dev-env repo (or just its seed/ folder) as an additional working directory of the build run and give its path in the task input *(suggested)*
+- Paste the 12 seeded products (id, name, description, category id/name, active, price) into questions.md
+- Start the seeded stack and check :7082 from the builder's user right before launching the run
+
+**Not answered yet.**
