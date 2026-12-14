@@ -8,7 +8,7 @@ Nobody asks for '250 ml of espresso'; espresso is set by dose and shot size. The
 - Millilitres like the other methods, converted to shots
 - Leave espresso out of the calculator
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Number of shots (1–4), showing coffee dose and cup yield, no water to pour
 
 ## 2. Which coffee-to-water ratios should the calculator use, and what range of drink sizes should it accept?
 
@@ -18,4 +18,4 @@ The notes name no ratios or limits. The plan assumes 1:16 for pour-over and 1:14
 - The shop gives its own ratios and limits
 - Let the user pick stronger or weaker
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Use the plan's defaults (1:16 pour-over, 1:14 French press, 50–1500 ml)
