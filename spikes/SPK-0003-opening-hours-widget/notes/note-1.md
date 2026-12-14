@@ -1,0 +1,1 @@
+A small widget a cafe could put on any web page: it shows whether the cafe is open right now and when it opens or closes next, from a list of opening hours with exceptions for holidays. It should work without any server.

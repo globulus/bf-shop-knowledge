@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Opening hours widget: demo host page (SPK-0003 prototype)</title>
+  <!-- Hostile host styles, as a site builder's theme might have. -->
+  <style>
+    body { font-family: Georgia, serif; color: #333; max-width: 40rem; margin: 2rem auto; line-height: 1.5; }
+    span { display: none; }
+    .status { display: none; }
+    .wrap, .detail { color: red; text-decoration: line-through; }
+    .notice { background: #fff3cd; border: 1px solid #e0c36b; padding: .5rem .75rem; }
+    h2 { font-size: 1.1rem; margin-top: 2rem; }
+  </style>
+</head>
+<body>
+  <p class="notice">
+    <strong>Prototype.</strong> The widgets below trust this device's clock
+    (not checked against any server), and the hours are made up for a
+    made-up cafe. Open this file straight from disk; it loads nothing from
+    the network.
+  </p>
+
+  <p class="status">If you can read this line, the host's ".status" rule is broken.</p>
+  <p>The host's rules hide every <code>span</code> and every <code>.status</code>
+    on this page. The widgets still show.</p>
+
+  <h2>Kavana Primjer, Zagreb (English, 24-hour)</h2>
+  <opening-hours lang="en">
+    <script type="application/json">
+    {
+      "timeZone": "Europe/Zagreb",
+      "weekly": {
+        "mon": [],
+        "tue": [["08:00", "12:00"], ["14:00", "20:00"]],
+        "wed": [["08:00", "12:00"], ["14:00", "20:00"]],
+        "thu": [["08:00", "12:00"], ["14:00", "20:00"]],
+        "fri": [["08:00", "12:00"], ["18:00", "02:00"]],
+        "sat": [["09:00", "14:00"]],
+        "sun": [["09:00", "13:00"]]
+      },
+      "exceptions": [
+        { "date": "2026-12-25", "hours": [] },
+        { "date": "2026-12-24", "hours": [["08:00", "14:00"]] },
+        { "from": "2026-08-01", "to": "2026-08-21", "hours": [] }
+      ]
+    }
+    </script>
+  </opening-hours>
+
+  <h2>Ista kavana (hrvatski)</h2>
+  <opening-hours lang="hr">
+    <script type="application/json">
+    {
+      "timeZone": "Europe/Zagreb",
+      "weekly": {
+        "mon": [],
+        "tue": [["08:00", "12:00"], ["14:00", "20:00"]],
+        "wed": [["08:00", "12:00"], ["14:00", "20:00"]],
+        "thu": [["08:00", "12:00"], ["14:00", "20:00"]],
+        "fri": [["08:00", "12:00"], ["18:00", "02:00"]],
+        "sat": [["09:00", "14:00"]],
+        "sun": [["09:00", "13:00"]]
+      },
+      "exceptions": [
+        { "date": "2026-12-25", "hours": [] },
+        { "date": "2026-12-24", "hours": [["08:00", "14:00"]] },
+        { "from": "2026-08-01", "to": "2026-08-21", "hours": [] }
+      ]
+    }
+    </script>
+  </opening-hours>
+
+  <h2>A made-up diner in New York (English, 12-hour)</h2>
+  <opening-hours lang="en" hour-cycle="h12">
+    <script type="application/json">
+    {
+      "timeZone": "America/New_York",
+      "weekly": {
+        "mon": [["07:00", "15:00"]], "tue": [["07:00", "15:00"]],
+        "wed": [["07:00", "15:00"]], "thu": [["07:00", "15:00"]],
+        "fri": [["07:00", "23:00"]], "sat": [["09:00", "23:00"]]
+      }
+    }
+    </script>
+  </opening-hours>
+
+  <h2>Broken hours (shows "Hours unavailable")</h2>
+  <opening-hours lang="en">
+    <script type="application/json">{ "timeZone": "Europe/Zagreb", "weekly": { "mon": [["8", </script>
+  </opening-hours>
+
+  <!-- In a real paste the script is inline; here it is loaded from disk. -->
+  <script src="../src/opening-hours.js"></script>
+  <script>document.title += ' (host scripts still ran)';</script>
+</body>
+</html>
