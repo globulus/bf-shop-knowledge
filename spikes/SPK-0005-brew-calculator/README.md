@@ -2,7 +2,7 @@
 id: SPK-0005
 kind: greenfield
 effort: poc
-state: running
+state: waiting
 verdict: null
 repo: web
 base: null
@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: at its plan.
+Now: waits for 2 answer(s).
 
 A greenfield spike: it looked at none of the product's requirements, decisions or code.
 
@@ -21,3 +21,5 @@ A greenfield spike: it looked at none of the product's requirements, decisions o
 |---|---|
 | [notes/](notes/) | what was asked, in the words of whoever asked |
 | [fit.md](fit.md) | what exists, where the idea fits, what it contradicts |
+| [questions.md](questions.md) | what the agents asked, and people's answers |
+| [plan.md](plan.md) | the claims, and how each is proven |
