@@ -1,0 +1,1027 @@
+diff --git a/src/api/client.ts b/src/api/client.ts
+index 908ad0f3b275da6245bdd061e903ce779f97720b..3f03affbd78b3fc45f0dae43b1eb3e3d7551665d 100644
+--- a/src/api/client.ts
++++ b/src/api/client.ts
+@@ -12,6 +12,7 @@ export const ordersApi = createClient<OrdersPaths>({ baseUrl })
+ export type Product = CatalogComponents['schemas']['ProductResponse']
+ export type Category = CatalogComponents['schemas']['CategoryDto']
+ export type Order = OrdersComponents['schemas']['OrderResponse']
++export type OrderLine = OrdersComponents['schemas']['OrderLineResponse']
+ export type OrderSummary = OrdersComponents['schemas']['OrderSummaryDto']
+ export type OrderStatus = NonNullable<OrderSummary['status']>
+ export type OrderPage = OrdersComponents['schemas']['PageResponseOrderSummaryDto']
+diff --git a/src/lib/reorder.test.ts b/src/lib/reorder.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..55f8a0e0190e2ba2add359737808dca6632bcaec
+--- /dev/null
++++ b/src/lib/reorder.test.ts
+@@ -0,0 +1,167 @@
++import { beforeEach, describe, expect, it, vi } from 'vitest'
++import type { Product } from '../api/client'
++import { catalogGet, fail, mockCatalog, mockOrders, ordersGet, resetApiMocks, sampleCatalog } from '../test/api-mock'
++import { hasOrderableLines, leftOutText, loadReorder, planReorder, priceChangeText, type ProductLookup } from './reorder'
++
++vi.mock('../api/client', async (orig) => ({
++  ...(await orig<typeof import('../api/client')>()),
++  catalogApi: { GET: vi.fn() },
++  ordersApi: { GET: vi.fn(), POST: vi.fn() },
++}))
++
++const product = (id: number, more: Partial<Product> = {}): Product => ({
++  id,
++  name: `Product ${id}`,
++  active: true,
++  price: { amount: 10, currency: 'EUR' },
++  ...more,
++})
++
++const found = (p: Product): ProductLookup => ({ kind: 'found', product: p })
++
++describe('planReorder', () => {
++  it('takes over an orderable product with its quantity', () => {
++    const plan = planReorder(1, [{ productId: 5, productName: 'Five', quantity: 4, unitPrice: 10 }], 'EUR', new Map([[5, found(product(5))]]))
++
++    expect(plan.cart).toEqual({ 5: 4 })
++    expect(plan.products.map((p) => p.id)).toEqual([5])
++    expect(plan.leftOut).toEqual([])
++    expect(plan.priceChanges).toEqual([])
++    expect(hasOrderableLines(plan)).toBe(true)
++  })
++
++  it('leaves out each product orders-service would refuse, with its reason', () => {
++    const lines = [
++      { productId: 1, productName: 'Gone', quantity: 1, unitPrice: 10 },
++      { productId: 2, productName: 'Inactive', quantity: 1, unitPrice: 10 },
++      { productId: 3, productName: 'Unpriced', quantity: 1, unitPrice: 10 },
++      { productId: 4, productName: 'Swiss', quantity: 1, unitPrice: 10 },
++      { productId: 5, productName: 'Unknown', quantity: 1, unitPrice: 10 },
++    ]
++    const lookups = new Map<number, ProductLookup>([
++      [1, { kind: 'missing' }],
++      [2, found(product(2, { active: false }))],
++      [3, found(product(3, { price: undefined }))],
++      [4, found(product(4, { price: { amount: 10, currency: 'CHF' } }))],
++      [5, { kind: 'unchecked' }],
++    ])
++
++    const plan = planReorder(1, lines, 'EUR', lookups)
++
++    expect(plan.cart).toEqual({})
++    expect(hasOrderableLines(plan)).toBe(false)
++    expect(plan.leftOut.map((l) => [l.productName, l.reason])).toEqual([
++      ['Gone', 'missing'],
++      ['Inactive', 'inactive'],
++      ['Unpriced', 'no-price'],
++      ['Swiss', 'other-currency'],
++      ['Unknown', 'unchecked'],
++    ])
++  })
++
++  it('names a changed price and leaves an unchanged one alone', () => {
++    const lines = [
++      { productId: 1, productName: 'Dearer', quantity: 1, unitPrice: 18.9 },
++      { productId: 2, productName: 'Same', quantity: 1, unitPrice: 64 },
++    ]
++    const lookups = new Map([
++      [1, found(product(1, { price: { amount: 19.9, currency: 'EUR' } }))],
++      [2, found(product(2, { price: { amount: 64, currency: 'EUR' } }))],
++    ])
++
++    const plan = planReorder(1, lines, 'EUR', lookups)
++
++    expect(plan.priceChanges).toEqual([{ productId: 1, productName: 'Dearer', oldAmount: 18.9, newAmount: 19.9, currency: 'EUR' }])
++    expect(priceChangeText(plan.priceChanges[0])).toBe('Dearer: €18.90 → €19.90')
++  })
++
++  it('adds up the quantities of a product on two lines', () => {
++    const lines = [
++      { productId: 1, productName: 'Twice', quantity: 2, unitPrice: 10 },
++      { productId: 1, productName: 'Twice', quantity: 3, unitPrice: 10 },
++    ]
++
++    const plan = planReorder(1, lines, 'EUR', new Map([[1, found(product(1))]]))
++
++    expect(plan.cart).toEqual({ 1: 5 })
++    expect(plan.products).toHaveLength(1)
++  })
++
++  it('names a left-out product once even when it is on two lines', () => {
++    const lines = [
++      { productId: 1, productName: 'Gone', quantity: 2, unitPrice: 10 },
++      { productId: 1, productName: 'Gone', quantity: 3, unitPrice: 10 },
++    ]
++
++    const plan = planReorder(1, lines, 'EUR', new Map([[1, { kind: 'missing' } as ProductLookup]]))
++
++    expect(plan.leftOut).toHaveLength(1)
++  })
++})
++
++describe('leftOutText', () => {
++  it('says why each product is left out', () => {
++    const base = { productId: 1, productName: 'Jug' }
++
++    expect(leftOutText({ ...base, reason: 'missing' })).toBe('Jug: no longer in the shop')
++    expect(leftOutText({ ...base, reason: 'inactive' })).toBe('Jug: no longer sold')
++    expect(leftOutText({ ...base, reason: 'no-price' })).toBe('Jug: has no price at the moment')
++    expect(leftOutText({ ...base, reason: 'other-currency', currency: 'CHF' })).toBe('Jug: now sold in CHF')
++    expect(leftOutText({ ...base, reason: 'unchecked' })).toBe("Jug: couldn't be checked")
++  })
++})
++
++describe('loadReorder', () => {
++  beforeEach(() => {
++    resetApiMocks()
++    mockCatalog()
++    mockOrders({ content: [] })
++  })
++
++  it('loads the order and each product by ID, then plans', async () => {
++    const result = await loadReorder(7)
++
++    expect(result.ok).toBe(true)
++    if (!result.ok) return
++    expect(result.plan.cart).toEqual({ 1: 2 })
++    expect(result.plan.leftOut.map((l) => l.reason)).toEqual(['missing', 'inactive', 'no-price', 'other-currency'])
++    expect(ordersGet).toHaveBeenCalledWith('/api/v1/orders/{id}', { params: { path: { id: 7 } } })
++    expect(catalogGet).toHaveBeenCalledWith('/api/products/{id}', { params: { path: { id: 20 } } })
++    expect(catalogGet).toHaveBeenCalledTimes(5)
++  })
++
++  it('reports an order that does not exist', async () => {
++    expect(await loadReorder(404)).toEqual({ ok: false, error: 'Order 404 not found' })
++  })
++
++  it('reports an order that could not be requested', async () => {
++    ordersGet.mockRejectedValue(new TypeError('Failed to fetch'))
++
++    expect(await loadReorder(7)).toEqual({ ok: false, error: 'Could not load order #7.' })
++  })
++
++  it('marks a product as unchecked when its lookup fails, and keeps the rest', async () => {
++    catalogGet.mockImplementation((_path: string, init: { params: { path: { id: number } } }) => {
++      const id = init.params.path.id
++      if (id === 20) return Promise.reject(new TypeError('Failed to fetch'))
++      if (id === 21) return fail(500, { error: 'Internal Server Error' })
++      return Promise.resolve({ data: sampleCatalog.find((p) => p.id === id), response: new Response(null, { status: 200 }) })
++    })
++    mockOrders({ content: [] }, [
++      {
++        id: 3,
++        currency: 'EUR',
++        lines: [
++          { productId: 1, productName: 'Espresso beans 1kg', quantity: 1, unitPrice: 18.9 },
++          { productId: 20, productName: 'Milk jug 600ml', quantity: 1, unitPrice: 12 },
++          { productId: 21, productName: 'Tamper 58mm', quantity: 1, unitPrice: 25 },
++        ],
++      },
++    ])
++
++    const result = await loadReorder(3)
++
++    expect(result.ok && result.plan.cart).toEqual({ 1: 1 })
++    expect(result.ok && result.plan.leftOut.map((l) => l.reason)).toEqual(['unchecked', 'unchecked'])
++  })
++})
+diff --git a/src/lib/reorder.ts b/src/lib/reorder.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9c3cc122f
+--- /dev/null
++++ b/src/lib/reorder.ts
+@@ -0,0 +1,168 @@
++import { catalogApi, errorMessage, ordersApi, type OrderLine, type Product } from '../api/client'
++import { setQuantity, toOrderLines, type Cart } from './cart'
++import { formatMoney } from './money'
++
++/** What catalog-service said about one product of the old order. */
++export type ProductLookup =
++  | { kind: 'found'; product: Product }
++  | { kind: 'missing' }
++  | { kind: 'unchecked' }
++
++/**
++ * Why a line of the old order is not taken over. The first four are the ways
++ * orders-service refuses a product (OrderService.createOrder); `unchecked`
++ * means the product lookup itself failed.
++ */
++export type LeftOutReason = 'missing' | 'inactive' | 'no-price' | 'other-currency' | 'unchecked'
++
++export type LeftOut = {
++  productId: number
++  productName: string
++  reason: LeftOutReason
++  /** The currency the product is sold in today, for `other-currency`. */
++  currency?: string
++}
++
++export type PriceChange = {
++  productId: number
++  productName: string
++  oldAmount: number
++  newAmount: number
++  currency: string
++}
++
++export type ReorderPlan = {
++  orderId: number
++  /** The old order's currency; the new order must be in it too. */
++  currency: string | undefined
++  cart: Cart
++  /** The orderable products, as catalog-service has them today. */
++  products: Product[]
++  leftOut: LeftOut[]
++  priceChanges: PriceChange[]
++}
++
++/**
++ * Route state the order form hands to the order list when it was opened for
++ * an order of which nothing can be ordered. A one-time message: lost on a
++ * reload, which loses nothing else.
++ */
++export type NothingOrderableState = { nothingOrderable: Pick<ReorderPlan, 'orderId' | 'leftOut'> }
++
++export type ReorderResult ={ ok: true; plan: ReorderPlan } | { ok: false; error: string }
++
++const cents = (amount: number) => Math.round(amount * 100)
++
++/**
++ * Sorts the old order's lines into what can be ordered today and what can't.
++ * The cart is built with setQuantity, so quantities stay in 1..999 and a
++ * product on two old lines gets one line with the quantities added up.
++ */
++export function planReorder(
++  orderId: number,
++  lines: OrderLine[],
++  orderCurrency: string | undefined,
++  lookups: Map<number, ProductLookup>,
++): ReorderPlan {
++  let cart: Cart = {}
++  const products = new Map<number, Product>()
++  const leftOut = new Map<number, LeftOut>()
++  const priceChanges = new Map<number, PriceChange>()
++
++  for (const line of lines) {
++    if (line.productId == null) continue
++    const productId = line.productId
++    const productName = line.productName ?? `Product ${productId}`
++    const lookup = lookups.get(productId) ?? { kind: 'unchecked' }
++    const leaveOut = (reason: LeftOutReason, currency?: string) => {
++      if (!leftOut.has(productId)) leftOut.set(productId, { productId, productName, reason, currency })
++    }
++
++    if (lookup.kind !== 'found') {
++      leaveOut(lookup.kind)
++      continue
++    }
++    const { product } = lookup
++    if (!product.active) {
++      leaveOut('inactive')
++    } else if (!product.price) {
++      leaveOut('no-price')
++    } else if (orderCurrency && product.price.currency !== orderCurrency) {
++      // orders-service refuses an order whose lines are in different currencies.
++      leaveOut('other-currency', product.price.currency)
++    } else {
++      products.set(productId, product)
++      cart = setQuantity(cart, productId, (cart[productId] ?? 0) + (line.quantity ?? 0))
++      if (line.unitPrice != null && cents(line.unitPrice) !== cents(product.price.amount)) {
++        priceChanges.set(productId, {
++          productId,
++          productName,
++          oldAmount: line.unitPrice,
++          newAmount: product.price.amount,
++          currency: product.price.currency,
++        })
++      }
++    }
++  }
++
++  return {
++    orderId,
++    currency: orderCurrency,
++    cart,
++    products: [...products.values()],
++    leftOut: [...leftOut.values()],
++    priceChanges: [...priceChanges.values()],
++  }
++}
++
++export function hasOrderableLines(plan: ReorderPlan): boolean {
++  return toOrderLines(plan.cart).length > 0
++}
++
++export function leftOutText(line: LeftOut): string {
++  switch (line.reason) {
++    case 'missing':
++      return `${line.productName}: no longer in the shop`
++    case 'inactive':
++      return `${line.productName}: no longer sold`
++    case 'no-price':
++      return `${line.productName}: has no price at the moment`
++    case 'other-currency':
++      return `${line.productName}: now sold in ${line.currency ?? 'another currency'}`
++    case 'unchecked':
++      return `${line.productName}: couldn't be checked`
++  }
++}
++
++export function priceChangeText(change: PriceChange): string {
++  return `${change.productName}: ${formatMoney(change.oldAmount, change.currency)} → ${formatMoney(change.newAmount, change.currency)}`
++}
++
++async function lookUpProduct(id: number): Promise<ProductLookup> {
++  try {
++    const { data, response } = await catalogApi.GET('/api/products/{id}', { params: { path: { id } } })
++    if (data) return { kind: 'found', product: data }
++    return response.status === 404 ? { kind: 'missing' } : { kind: 'unchecked' }
++  } catch {
++    return { kind: 'unchecked' }
++  }
++}
++
++/**
++ * Loads the old order and each of its products by ID (inactive ones too, which
++ * the product list leaves out), then plans the re-order. One request per
++ * product, all at once; an order has at most 50 lines.
++ */
++export async function loadReorder(orderId: number): Promise<ReorderResult> {
++  const fallback = `Could not load order #${orderId}.`
++  try {
++    const { data, error } = await ordersApi.GET('/api/v1/orders/{id}', { params: { path: { id: orderId } } })
++    if (error || !data) return { ok: false, error: errorMessage(error, fallback) }
++    const lines = data.lines ?? []
++    const ids = [...new Set(lines.map((l) => l.productId).filter((id): id is number => id != null))]
++    const lookups = new Map(await Promise.all(ids.map(async (id) => [id, await lookUpProduct(id)] as const)))
++    return { ok: true, plan: planReorder(orderId, lines, data.currency, lookups) }
++  } catch {
++    return { ok: false, error: fallback }
++  }
++}
+diff --git a/src/pages/OrderFormPage.test.tsx b/src/pages/OrderFormPage.test.tsx
+index 51b1525669e1100c725d783a12b3b0218b7d5348..9c1bdf5b9074ee76c83adbb10d55909e349ed4ae 100644
+--- a/src/pages/OrderFormPage.test.tsx
++++ b/src/pages/OrderFormPage.test.tsx
+@@ -1,9 +1,21 @@
+-import { render, screen } from '@testing-library/react'
++import { render, screen, waitFor, within } from '@testing-library/react'
+ import userEvent from '@testing-library/user-event'
+ import { MemoryRouter, Route, Routes } from 'react-router-dom'
+ import { beforeEach, describe, expect, it, vi } from 'vitest'
+-import { catalogGet, fail, ok, ordersPost, resetApiMocks, sampleProducts } from '../test/api-mock'
++import {
++  catalogGet,
++  fail,
++  mockCatalog,
++  mockOrders,
++  ok,
++  ordersGet,
++  ordersPost,
++  resetApiMocks,
++  sampleOrders,
++  sampleProducts,
++} from '../test/api-mock'
+ import OrderFormPage from './OrderFormPage'
++import OrderListPage from './OrderListPage'
+ 
+ vi.mock('../api/client', async (orig) => ({
+   ...(await orig<typeof import('../api/client')>()),
+@@ -79,3 +91,155 @@ describe('OrderFormPage', () => {
+     expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
+   })
+ })
++
++describe('OrderFormPage: order again', () => {
++  const listPage = {
++    content: [{ id: 8, customerId: 'web-customer', status: 'CANCELLED', totalAmount: 78, currency: 'EUR', itemCount: 3, createdAt: '2026-11-02T09:00:00Z' }],
++    page: 0,
++    size: 10,
++    totalElements: 1,
++    totalPages: 1,
++  }
++
++  // Opened at its URL, as a click from the order list, a reload or a typed URL does.
++  function renderFrom(orderId: number) {
++    return render(
++      <MemoryRouter initialEntries={[`/orders/new?from=${orderId}`]}>
++        <Routes>
++          <Route path="/orders/new" element={<OrderFormPage />} />
++          <Route path="/orders" element={<OrderListPage />} />
++        </Routes>
++      </MemoryRouter>,
++    )
++  }
++
++  beforeEach(() => {
++    resetApiMocks()
++    localStorage.clear()
++    mockCatalog()
++    mockOrders(listPage)
++  })
++
++  it('fills only the orderable product, names the others with their reason and sends one line', async () => {
++    ordersPost.mockReturnValue(ok({ id: 43, status: 'PLACED' }))
++    renderFrom(7)
++
++    expect(await screen.findByLabelText('Quantity of Espresso beans 1kg')).toHaveValue(2)
++    const status = screen.getByRole('status')
++    expect(within(status).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
++      'Moka pot 3 cups: no longer in the shop',
++      'Milk jug 600ml: no longer sold',
++      'Tamper 58mm: has no price at the moment',
++      'Swiss filter papers: now sold in CHF',
++    ])
++    expect(status).toHaveTextContent('Filled in from order #7.')
++    expect(screen.getByLabelText('Quantity of Hand grinder')).toHaveValue(0)
++    for (const name of ['Moka pot 3 cups', 'Milk jug 600ml', 'Tamper 58mm', 'Swiss filter papers']) {
++      expect(screen.queryByLabelText(`Quantity of ${name}`)).not.toBeInTheDocument()
++    }
++
++    await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++    expect(ordersPost).toHaveBeenCalledWith('/api/v1/orders', {
++      body: { customerId: 'web-customer', lines: [{ productId: 1, quantity: 2 }] },
++    })
++  })
++
++  it('sends the customer back to the order list when nothing can be ordered', async () => {
++    renderFrom(8)
++
++    expect(await screen.findByRole('heading', { name: 'Orders' })).toBeInTheDocument()
++    const status = screen.getByRole('status')
++    expect(status).toHaveTextContent('Nothing of order #8 can be ordered any more:')
++    expect(within(status).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
++      'Moka pot 3 cups: no longer in the shop',
++      'Milk jug 600ml: no longer sold',
++      'Tamper 58mm: has no price at the moment',
++    ])
++    expect(screen.queryByRole('heading', { name: 'New order' })).not.toBeInTheDocument()
++    expect(screen.queryByRole('button', { name: 'Place order' })).not.toBeInTheDocument()
++    expect(await screen.findAllByTestId('order-row')).toHaveLength(1)
++  })
++
++  it('names a changed price as old → new and totals at today’s prices', async () => {
++    renderFrom(9)
++
++    expect(await screen.findByLabelText('Quantity of Decaf beans 1kg')).toHaveValue(2)
++    const status = screen.getByRole('status')
++    expect(within(status).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Decaf beans 1kg: €18.90 → €19.90'])
++    expect(status).not.toHaveTextContent('Hand grinder')
++    expect(screen.getByLabelText('Quantity of Hand grinder')).toHaveValue(1)
++    // 2 × 19.90 + 1 × 64.00, not 2 × 18.90 + 64.00 = 101.80
++    expect(screen.getByTestId('order-total')).toHaveTextContent('Total: €103.80')
++  })
++
++  it('shows a re-ordered product the form’s own product list doesn’t have, and sends it', async () => {
++    ordersPost.mockReturnValue(ok({ id: 44, status: 'PLACED' }))
++    renderFrom(10)
++
++    expect(await screen.findByLabelText('Quantity of Cupping spoon')).toHaveValue(3)
++    expect(screen.getByText('Hand grinder')).toBeInTheDocument()
++
++    await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++    expect(ordersPost).toHaveBeenCalledWith('/api/v1/orders', {
++      body: { customerId: 'web-customer', lines: [{ productId: 30, quantity: 3 }] },
++    })
++  })
++
++  it('shows an error and an empty form that can be filled by hand when the order is not found', async () => {
++    ordersPost.mockReturnValue(ok({ id: 45, status: 'PLACED' }))
++    renderFrom(404)
++
++    expect(await screen.findByText('Order 404 not found')).toHaveClass('error')
++    expect(screen.getByRole('status')).toBeEmptyDOMElement()
++    const grinder = screen.getByLabelText('Quantity of Hand grinder')
++    expect(grinder).toHaveValue(0)
++
++    await userEvent.type(grinder, '1')
++    await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++    expect(ordersPost).toHaveBeenCalledWith('/api/v1/orders', {
++      body: { customerId: 'web-customer', lines: [{ productId: 2, quantity: 1 }] },
++    })
++  })
++
++  it('shows an error when the order cannot be requested', async () => {
++    ordersGet.mockRejectedValue(new TypeError('Failed to fetch'))
++    renderFrom(7)
++
++    expect(await screen.findByText('Could not load order #7.')).toHaveClass('error')
++    expect(await screen.findByLabelText('Quantity of Espresso beans 1kg')).toHaveValue(0)
++    expect(ordersPost).not.toHaveBeenCalled()
++  })
++
++  it('names a product whose lookup failed as not checked, and keeps the orderable one', async () => {
++    const lookUp = catalogGet.getMockImplementation()!
++    catalogGet.mockImplementation((path: string, init?: { params?: { path?: { id?: number } } }) =>
++      init?.params?.path?.id === 31 ? Promise.reject(new TypeError('Failed to fetch')) : lookUp(path, init),
++    )
++    renderFrom(9)
++
++    expect(await screen.findByLabelText('Quantity of Hand grinder')).toHaveValue(1)
++    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent("Decaf beans 1kg: couldn't be checked"))
++    expect(screen.queryByLabelText('Quantity of Decaf beans 1kg')).not.toBeInTheDocument()
++    expect(screen.getByTestId('order-total')).toHaveTextContent('Total: €64.00')
++  })
++
++  it('has the status region in the page, empty, until the check has finished', async () => {
++    let answer: (v: unknown) => void = () => {}
++    mockOrders(listPage)
++    const orders = ordersGet.getMockImplementation()!
++    ordersGet.mockImplementation((path: string, init: unknown) =>
++      path === '/api/v1/orders/{id}' ? new Promise((resolve) => (answer = resolve)) : orders(path, init),
++    )
++    renderFrom(9)
++
++    await screen.findByText('Hand grinder')
++    expect(screen.getByRole('status')).toBeEmptyDOMElement()
++
++    answer({ data: sampleOrders.find((o) => o.id === 9), response: new Response(null, { status: 200 }) })
++
++    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Decaf beans 1kg: €18.90 → €19.90'))
++  })
++})
+diff --git a/src/pages/OrderFormPage.tsx b/src/pages/OrderFormPage.tsx
+index ad713d41386434fd9fa556e6520258b12cd9ee36..28586a4a64569dfe419ef699e3faa90af79573c7 100644
+--- a/src/pages/OrderFormPage.tsx
++++ b/src/pages/OrderFormPage.tsx
+@@ -1,14 +1,27 @@
+ import { useEffect, useMemo, useState, type FormEvent } from 'react'
+-import { useNavigate } from 'react-router-dom'
++import { useNavigate, useSearchParams } from 'react-router-dom'
+ import { catalogApi, errorMessage, ordersApi, type Product } from '../api/client'
+ import { cartTotal, setQuantity, toOrderLines, type Cart } from '../lib/cart'
+ import { getCustomerId, setCustomerId } from '../lib/customer'
+ import { formatMoney } from '../lib/money'
++import {
++  hasOrderableLines,
++  leftOutText,
++  loadReorder,
++  priceChangeText,
++  type NothingOrderableState,
++  type ReorderPlan,
++} from '../lib/reorder'
+ 
+ export default function OrderFormPage() {
+   const navigate = useNavigate()
++  const [params] = useSearchParams()
++  const fromParam = Number(params.get('from'))
++  const fromId = Number.isInteger(fromParam) && fromParam > 0 ? fromParam : null
+   const [products, setProducts] = useState<Product[]>([])
+   const [loadError, setLoadError] = useState<string | null>(null)
++  const [plan, setPlan] = useState<ReorderPlan | null>(null)
++  const [reorderError, setReorderError] = useState<string | null>(null)
+   const [cart, setCart] = useState<Cart>({})
+   const [customerId, setCustomer] = useState(getCustomerId)
+   const [submitting, setSubmitting] = useState(false)
+@@ -28,15 +41,47 @@ export default function OrderFormPage() {
+       .catch(() => setLoadError('Could not load products.'))
+   }, [])
+ 
++  // Checked again here, not passed from the order list, so a reload or a
++  // typed URL gets a fresh check too.
++  useEffect(() => {
++    if (fromId == null) return
++    let cancelled = false
++    loadReorder(fromId).then((result) => {
++      if (cancelled) return
++      if (!result.ok) {
++        setReorderError(result.error)
++      } else if (!hasOrderableLines(result.plan)) {
++        const { orderId, leftOut } = result.plan
++        navigate('/orders', { replace: true, state: { nothingOrderable: { orderId, leftOut } } satisfies NothingOrderableState })
++      } else {
++        setPlan(result.plan)
++        setCart(result.plan.cart)
++      }
++    })
++    return () => {
++      cancelled = true
++    }
++  }, [fromId, navigate])
++
++  // The re-ordered products are looked up by ID, so they get a row even when
++  // they are not among the first 100 of the product list.
++  const shown = useMemo(() => {
++    if (!plan) return products
++    const byId = new Map(products.map((p) => [p.id, p]))
++    plan.products.forEach((p) => byId.set(p.id, p))
++    return [...byId.values()].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
++  }, [products, plan])
++
+   const priceById = useMemo(() => {
+     const map = new Map<number, number>()
+-    products.forEach((p) => p.id != null && p.price && map.set(p.id, p.price.amount))
++    shown.forEach((p) => p.id != null && p.price && map.set(p.id, p.price.amount))
+     return map
+-  }, [products])
++  }, [shown])
+ 
+   const lines = toOrderLines(cart)
+   const total = cartTotal(cart, (id) => priceById.get(id))
+-  const currency = products[0]?.price?.currency
++  // A re-order must stay in the old order's currency; orders-service refuses mixed ones.
++  const currency = plan?.currency ?? shown[0]?.price?.currency
+ 
+   async function onSubmit(event: FormEvent) {
+     event.preventDefault()
+@@ -72,6 +117,36 @@ export default function OrderFormPage() {
+         </div>
+ 
+         {loadError && <p className="error">{loadError}</p>}
++        {reorderError && <p className="error">{reorderError}</p>}
++
++        {/* Always in the page, so screen readers announce what is put into it. */}
++        <div role="status" className={plan ? 'notice' : undefined}>
++          {plan && (
++            <>
++              <p>Filled in from order #{plan.orderId}. Check it, then place the order.</p>
++              {plan.leftOut.length > 0 && (
++                <>
++                  <p>Left out, as they can't be ordered any more:</p>
++                  <ul>
++                    {plan.leftOut.map((l) => (
++                      <li key={l.productId}>{leftOutText(l)}</li>
++                    ))}
++                  </ul>
++                </>
++              )}
++              {plan.priceChanges.length > 0 && (
++                <>
++                  <p>Prices changed since then; you pay today's price:</p>
++                  <ul>
++                    {plan.priceChanges.map((c) => (
++                      <li key={c.productId}>{priceChangeText(c)}</li>
++                    ))}
++                  </ul>
++                </>
++              )}
++            </>
++          )}
++        </div>
+ 
+         <table>
+           <thead>
+@@ -82,7 +157,7 @@ export default function OrderFormPage() {
+             </tr>
+           </thead>
+           <tbody>
+-            {products.map((p) => (
++            {shown.map((p) => (
+               <tr key={p.id}>
+                 <td>{p.name}</td>
+                 <td className="num">{formatMoney(p.price?.amount, p.price?.currency)}</td>
+diff --git a/src/pages/OrderListPage.test.tsx b/src/pages/OrderListPage.test.tsx
+index 1798452351c1a6788a55f87795c5d5fe10f783f2..b9abe537fba99101d3f99a3988b0b4af3f67c9d0 100644
+--- a/src/pages/OrderListPage.test.tsx
++++ b/src/pages/OrderListPage.test.tsx
+@@ -1,8 +1,8 @@
+-import { render, screen, within } from '@testing-library/react'
++import { render, screen, waitFor, within } from '@testing-library/react'
+ import userEvent from '@testing-library/user-event'
+-import { MemoryRouter } from 'react-router-dom'
++import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+ import { beforeEach, describe, expect, it, vi } from 'vitest'
+-import { ok, ordersGet, ordersPost, resetApiMocks } from '../test/api-mock'
++import { mockCatalog, mockOrders, ok, ordersGet, ordersPost, resetApiMocks, sampleOrders } from '../test/api-mock'
+ import OrderListPage from './OrderListPage'
+ 
+ vi.mock('../api/client', async (orig) => ({
+@@ -84,3 +84,142 @@ describe('OrderListPage', () => {
+     expect(await screen.findByText('Order #12 placed.')).toBeInTheDocument()
+   })
+ })
++
++describe('OrderListPage: order again', () => {
++  // One order of each status. #6 is cancelled and has an orderable product;
++  // nothing of #8 can be ordered any more.
++  const reorderPage = {
++    content: [
++      { id: 10, customerId: 'web-customer', status: 'PLACED', totalAmount: 22.5, currency: 'EUR', itemCount: 1, createdAt: '2026-11-03T09:00:00Z' },
++      { id: 8, customerId: 'web-customer', status: 'CANCELLED', totalAmount: 78, currency: 'EUR', itemCount: 3, createdAt: '2026-11-02T09:00:00Z' },
++      { id: 7, customerId: 'web-customer', status: 'SHIPPED', totalAmount: 116.8, currency: 'EUR', itemCount: 5, createdAt: '2026-11-01T09:00:00Z' },
++      { id: 6, customerId: 'web-customer', status: 'CANCELLED', totalAmount: 18.9, currency: 'EUR', itemCount: 1, createdAt: '2026-10-30T09:00:00Z' },
++    ],
++    page: 0,
++    size: 10,
++    totalElements: 4,
++    totalPages: 1,
++  }
++  const cancelledOrderable = {
++    id: 6,
++    customerId: 'web-customer',
++    status: 'CANCELLED' as const,
++    currency: 'EUR',
++    lines: [{ productId: 1, productName: 'Espresso beans 1kg', quantity: 1, unitPrice: 18.9, lineTotal: 18.9 }],
++  }
++
++  function Location() {
++    const location = useLocation()
++    return <p data-testid="location">{location.pathname + location.search}</p>
++  }
++
++  function renderList() {
++    return render(
++      <MemoryRouter initialEntries={['/orders']}>
++        <Routes>
++          <Route path="/orders" element={<OrderListPage />} />
++          <Route path="/orders/new" element={<Location />} />
++        </Routes>
++      </MemoryRouter>,
++    )
++  }
++
++  async function rowOf(id: number) {
++    const rows = await screen.findAllByTestId('order-row')
++    return rows.find((r) => within(r).queryByText(String(id), { selector: 'td' }))!
++  }
++
++  beforeEach(() => {
++    resetApiMocks()
++    localStorage.clear()
++    mockCatalog()
++    mockOrders(reorderPage, [...sampleOrders, cancelledOrderable])
++  })
++
++  it('offers "Order again" on every row, and "Cancel" still only for placed orders', async () => {
++    renderList()
++    const rows = await screen.findAllByTestId('order-row')
++
++    expect(rows).toHaveLength(4)
++    rows.forEach((row) => expect(within(row).getByRole('button', { name: 'Order again' })).toBeInTheDocument())
++    expect(rows.map((row) => within(row).queryByRole('button', { name: 'Cancel' }) != null)).toEqual([true, false, false, false])
++  })
++
++  it('opens the order form for a cancelled order that has an orderable product', async () => {
++    renderList()
++
++    await userEvent.click(within(await rowOf(6)).getByRole('button', { name: 'Order again' }))
++
++    expect(await screen.findByTestId('location')).toHaveTextContent('/orders/new?from=6')
++  })
++
++  it('stays on the list and names each product when nothing can be ordered', async () => {
++    renderList()
++
++    await userEvent.click(within(await rowOf(8)).getByRole('button', { name: 'Order again' }))
++
++    const status = screen.getByRole('status')
++    await waitFor(() => expect(status).toHaveTextContent('Nothing of order #8 can be ordered any more:'))
++    expect(within(status).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
++      'Moka pot 3 cups: no longer in the shop',
++      'Milk jug 600ml: no longer sold',
++      'Tamper 58mm: has no price at the moment',
++    ])
++    expect(screen.queryByTestId('location')).not.toBeInTheDocument()
++    expect(screen.getAllByTestId('order-row')).toHaveLength(4)
++    expect(screen.getByLabelText('Customer ID')).toHaveValue('web-customer')
++    expect(screen.getByLabelText('Status')).toHaveValue('')
++    expect(ordersGet).toHaveBeenCalledTimes(2) // the list once, order #8 once
++  })
++
++  it('has the status region in the page, empty, before the check, and says it is checking', async () => {
++    let answer: (v: unknown) => void = () => {}
++    renderList()
++    const row = await rowOf(8)
++    const status = screen.getByRole('status')
++    expect(status).toBeEmptyDOMElement()
++    ordersGet.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
++
++    await userEvent.click(within(row).getByRole('button', { name: 'Order again' }))
++
++    expect(status).toHaveTextContent('Checking order #8…')
++    expect(within(row).getByRole('button', { name: 'Order again' })).toBeDisabled()
++    answer({ data: sampleOrders.find((o) => o.id === 8), response: new Response(null, { status: 200 }) })
++    await waitFor(() => expect(status).toHaveTextContent('Nothing of order #8'))
++    expect(within(row).getByRole('button', { name: 'Order again' })).toBeEnabled()
++  })
++
++  it('shows an error and stays when the order is not found', async () => {
++    mockOrders(reorderPage, [])
++    renderList()
++
++    await userEvent.click(within(await rowOf(7)).getByRole('button', { name: 'Order again' }))
++
++    expect(await screen.findByText('Order 7 not found')).toHaveClass('error')
++    expect(screen.queryByTestId('location')).not.toBeInTheDocument()
++    expect(screen.getAllByTestId('order-row')).toHaveLength(4)
++  })
++
++  it('shows an error and stays when the order cannot be requested', async () => {
++    renderList()
++    const row = await rowOf(7)
++    ordersGet.mockRejectedValueOnce(new TypeError('Failed to fetch'))
++
++    await userEvent.click(within(row).getByRole('button', { name: 'Order again' }))
++
++    expect(await screen.findByText('Could not load order #7.')).toHaveClass('error')
++    expect(screen.queryByTestId('location')).not.toBeInTheDocument()
++  })
++
++  it('shows the notice the order form hands over', async () => {
++    const leftOut = [{ productId: 20, productName: 'Milk jug 600ml', reason: 'inactive' as const }]
++    render(
++      <MemoryRouter initialEntries={[{ pathname: '/orders', state: { nothingOrderable: { orderId: 8, leftOut } } }]}>
++        <OrderListPage />
++      </MemoryRouter>,
++    )
++
++    expect(screen.getByRole('status')).toHaveTextContent('Nothing of order #8 can be ordered any more:Milk jug 600ml: no longer sold')
++    expect(await screen.findAllByTestId('order-row')).toHaveLength(4)
++  })
++})
+diff --git a/src/pages/OrderListPage.tsx b/src/pages/OrderListPage.tsx
+index 2a7f7398c133354ad97f205573f8ce2746fde0f1..a5def92ad176f08733c400388b4b53d1a30f95b5 100644
+--- a/src/pages/OrderListPage.tsx
++++ b/src/pages/OrderListPage.tsx
+@@ -1,15 +1,26 @@
+ import { useCallback, useEffect, useState } from 'react'
+-import { useSearchParams } from 'react-router-dom'
++import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+ import { errorMessage, ordersApi, type OrderPage, type OrderStatus, type OrderSummary } from '../api/client'
+ import { getCustomerId } from '../lib/customer'
+ import { formatMoney } from '../lib/money'
++import { hasOrderableLines, leftOutText, loadReorder, type LeftOut, type NothingOrderableState } from '../lib/reorder'
+ 
+ const PAGE_SIZE = 10
+ const STATUSES: OrderStatus[] = ['PLACED', 'SHIPPED', 'CANCELLED']
+ 
++type ReorderNotice = { kind: 'checking'; orderId: number } | { kind: 'nothing'; orderId: number; leftOut: LeftOut[] }
++
+ export default function OrderListPage() {
+   const [params] = useSearchParams()
+   const placedId = params.get('placed')
++  const navigate = useNavigate()
++  const location = useLocation()
++  // The order form sends the customer here when it was opened for an order
++  // of which nothing can be ordered any more.
++  const [reorderNotice, setReorderNotice] = useState<ReorderNotice | null>(() => {
++    const handedOver = (location.state as Partial<NothingOrderableState> | null)?.nothingOrderable
++    return handedOver ? { kind: 'nothing', ...handedOver } : null
++  })
+   const [customerId, setCustomerId] = useState(getCustomerId)
+   const [status, setStatus] = useState<OrderStatus | ''>('')
+   const [page, setPage] = useState(0)
+@@ -59,6 +70,25 @@ export default function OrderListPage() {
+     setReloadKey((k) => k + 1)
+   }, [])
+ 
++  // Checked here first, so the customer stays on the list when nothing of the
++  // order can be ordered; the form checks again on opening.
++  const orderAgain = useCallback(
++    async (order: OrderSummary) => {
++      const orderId = order.id!
++      setReorderNotice({ kind: 'checking', orderId })
++      const result = await loadReorder(orderId)
++      if (!result.ok) {
++        setReorderNotice(null)
++        setError(result.error)
++      } else if (hasOrderableLines(result.plan)) {
++        navigate(`/orders/new?from=${orderId}`)
++      } else {
++        setReorderNotice({ kind: 'nothing', orderId, leftOut: result.plan.leftOut })
++      }
++    },
++    [navigate],
++  )
++
+   const orders = result?.content ?? []
+   const totalPages = result?.totalPages ?? 0
+ 
+@@ -66,6 +96,20 @@ export default function OrderListPage() {
+     <section>
+       <h1>Orders</h1>
+       {placedId && <p className="notice">Order #{placedId} placed.</p>}
++      {/* Always in the page, so screen readers announce what is put into it. */}
++      <div role="status" className={reorderNotice ? 'notice' : undefined}>
++        {reorderNotice?.kind === 'checking' && <p>Checking order #{reorderNotice.orderId}…</p>}
++        {reorderNotice?.kind === 'nothing' && (
++          <>
++            <p>Nothing of order #{reorderNotice.orderId} can be ordered any more:</p>
++            <ul>
++              {reorderNotice.leftOut.map((l) => (
++                <li key={l.productId}>{leftOutText(l)}</li>
++              ))}
++            </ul>
++          </>
++        )}
++      </div>
+ 
+       <div className="toolbar">
+         <label>
+@@ -126,7 +170,14 @@ export default function OrderListPage() {
+                     <button type="button" onClick={() => cancelOrder(o)}>
+                       Cancel
+                     </button>
+-                  )}
++                  )}{' '}
++                  <button
++                    type="button"
++                    disabled={reorderNotice?.kind === 'checking' && reorderNotice.orderId === o.id}
++                    onClick={() => orderAgain(o)}
++                  >
++                    Order again
++                  </button>
+                 </td>
+               </tr>
+             ))}
+diff --git a/src/test/api-mock.ts b/src/test/api-mock.ts
+index 5831095ee7a1a083953e753fcfff1a33b5e3ba88..1f70095bb1433ddfb8856a9d71184bbddfcb1937 100644
+--- a/src/test/api-mock.ts
++++ b/src/test/api-mock.ts
+@@ -1,5 +1,5 @@
+ import { vi, type Mock } from 'vitest'
+-import { catalogApi, ordersApi } from '../api/client'
++import { catalogApi, ordersApi, type Order, type Product } from '../api/client'
+ 
+ // Use together with this in the test file (vi.mock calls are hoisted, so they
+ // can't live in a helper):
+@@ -27,3 +27,88 @@ export const sampleProducts = [
+   { id: 2, sku: 'GR-100', name: 'Hand grinder', active: true, categoryId: 2, price: { amount: 64, currency: 'EUR' } },
+   { id: 3, sku: 'SAMPLE-1', name: 'Free sample', active: true, categoryId: 1, price: undefined },
+ ]
++
++/**
++ * Products as GET /api/products/{id} answers for them, for re-order tests.
++ * None of 20-31 is in sampleProducts, so the form's own list doesn't have
++ * them. Product 99 is missing from the catalog (404).
++ */
++export const sampleCatalog: Product[] = [
++  ...sampleProducts,
++  { id: 20, sku: 'JUG-600', name: 'Milk jug 600ml', active: false, categoryId: 2, price: { amount: 12, currency: 'EUR' } },
++  { id: 21, sku: 'TAMP-58', name: 'Tamper 58mm', active: true, categoryId: 2, price: undefined },
++  { id: 22, sku: 'FILT-CH', name: 'Swiss filter papers', active: true, categoryId: 2, price: { amount: 9.5, currency: 'CHF' } },
++  { id: 30, sku: 'SPOON-1', name: 'Cupping spoon', active: true, categoryId: 2, price: { amount: 7.5, currency: 'EUR' } },
++  { id: 31, sku: 'DECAF-1KG', name: 'Decaf beans 1kg', active: true, categoryId: 1, price: { amount: 19.9, currency: 'EUR' } },
++]
++
++function line(productId: number, productName: string, quantity: number, unitPrice: number) {
++  return { productId, productName, quantity, unitPrice, lineTotal: quantity * unitPrice }
++}
++
++/** Old orders as GET /api/v1/orders/{id} answers for them. */
++export const sampleOrders: Order[] = [
++  {
++    // C-1: one orderable line and one for each way orders-service refuses a product.
++    id: 7,
++    customerId: 'web-customer',
++    status: 'SHIPPED',
++    currency: 'EUR',
++    lines: [
++      line(1, 'Espresso beans 1kg', 2, 18.9),
++      line(99, 'Moka pot 3 cups', 1, 29),
++      line(20, 'Milk jug 600ml', 1, 12),
++      line(21, 'Tamper 58mm', 1, 25),
++      line(22, 'Swiss filter papers', 3, 4),
++    ],
++  },
++  {
++    // C-2: nothing orderable.
++    id: 8,
++    customerId: 'web-customer',
++    status: 'CANCELLED',
++    currency: 'EUR',
++    lines: [line(99, 'Moka pot 3 cups', 1, 29), line(20, 'Milk jug 600ml', 2, 12), line(21, 'Tamper 58mm', 1, 25)],
++  },
++  {
++    // C-3: Decaf beans went from 18.90 to 19.90; the grinder kept its price.
++    id: 9,
++    customerId: 'web-customer',
++    status: 'SHIPPED',
++    currency: 'EUR',
++    lines: [line(31, 'Decaf beans 1kg', 2, 18.9), line(2, 'Hand grinder', 1, 64)],
++  },
++  {
++    // C-4: a product the form's list (first 100 by name) doesn't have.
++    id: 10,
++    customerId: 'web-customer',
++    status: 'PLACED',
++    currency: 'EUR',
++    lines: [line(30, 'Cupping spoon', 3, 7.5)],
++  },
++]
++
++/**
++ * catalogGet answers the product list with sampleProducts and a product by ID
++ * from `catalog`; anything else is a 404.
++ */
++export function mockCatalog(catalog: Product[] = sampleCatalog) {
++  catalogGet.mockImplementation((path: string, init?: { params?: { path?: { id?: number } } }) => {
++    if (path === '/api/products') return ok({ items: sampleProducts, total: sampleProducts.length, page: 0, pageSize: 100 })
++    const product = catalog.find((p) => p.id === init?.params?.path?.id)
++    return product ? ok(product) : fail(404, { error: 'Not Found', message: 'Product not found' })
++  })
++}
++
++/**
++ * ordersGet answers the order list with `page` and an order by ID from
++ * `orders`; an unknown ID is a 404 with problem details.
++ */
++export function mockOrders(page: unknown, orders: Order[] = sampleOrders) {
++  ordersGet.mockImplementation((path: string, init?: { params?: { path?: { id?: number } } }) => {
++    if (path === '/api/v1/orders') return ok(page)
++    const id = init?.params?.path?.id
++    const order = orders.find((o) => o.id === id)
++    return order ? ok(order) : fail(404, { status: 404, detail: `Order ${id} not found` })
++  })
++}
