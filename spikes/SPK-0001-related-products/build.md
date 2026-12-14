@@ -1,60 +1,66 @@
-# SPK-0001 build, RUN-20261214T105632Z-spike-builder
+# SPK-0001 build report: RUN-20261214T105822Z-spike-builder
 
-## Asked
+## What I was asked to do
 
-Build the SPK-0001 "Related products" prototype (sketch, tied to `web`) by
-the plan, now that Q5 answered "start and seed the dev stack and confirm it
-is up before the next build run".
+Build the prototype for SPK-0001, "Related products" (tied to `web`, effort
+`sketch`), following the plan. Its answers in questions.md say the
+remaining C-1 work can now go on.
 
-## Did
+## What I did
 
-- Checked the dev stack at the start of the run (2026-12-14 ~11:56):
-  `node -e "fetch('http://localhost:7082/api/products?activeOnly=false&pageSize=200')…"`
-  → `ECONNREFUSED`. Ports 5173, 7080, 7081, 7083, 8080, 8081 and 3000 also
-  gave `ECONNREFUSED`. `docker compose ls -a` lists no projects.
-- Searching the knowledge repos for the seed (`rg`) and listing the
-  worktrees folder were refused by the run's permissions.
-- Ran `npm test` on the branch as it stands: 6 files, 28 tests, all passed.
-  That covers `src/lib/related.test.ts` (C-2's traps: dripper 6 → filters 12
-  with no price, hand grinder 11 inactive, neither shown) and the new
-  `OrderFormPage.test.tsx` tests (C-3: Add sets the quantity to 1, the total
-  changes, the status region announces it), and the existing unit tests
-  unchanged (part of C-4).
-- No new code or commits in this run: nothing could be added without the
-  catalog.
+- Read the plan, questions.md and fit.md.
+- Checked the branch: the earlier run committed
+  `src/lib/related.ts`, `src/lib/related.test.ts`,
+  `src/lib/related-links.json` (only the dripper's two trap links),
+  `scripts/related-lists.mjs` and the order-form block and its tests
+  (b52e21e, 6ab2ff4).
+- `npm test`: 6 files, 28 tests passed (11:58:41).
+- `node` fetch of
+  `http://localhost:7082/api/products?activeOnly=false&pageSize=200`:
+  `ECONNREFUSED`. `docker compose ls -a`: no projects.
+- Searched questions.md, the web worktree and knowledge-main for the seeded
+  catalog. Only 5 products are known (ids 1, 2, 6, 11, 12, from the plan and
+  `src/test/api-mock.ts`). The plan's other spike files (research.md, the
+  folder listing) were not readable in this run.
 
-## Found
+## What I found
 
-The stack is still not running, for the third build run in a row, although
-Q4 and Q5 both answered that it would be.
+Q6 was answered with "Paste the 12 seeded products (id, name, description,
+category, active, price) into questions.md, so C-1 can be done offline now".
+The answer was recorded, but the products were never pasted: questions.md
+ends at the answer line and holds no product table. So C-1 is still blocked
+for the same reason as in the last three runs. `related-links.json` can't be
+written for 12 products that I can't see, and `scripts/related-lists.mjs`
+can't run without a catalog.
+
+## Decisions
+
+- I did not make up the 7 unknown products or their links. C-1 asks whether
+  the lists are sensible on *this* catalog, so lists written for an invented
+  catalog would prove nothing. Doing it would be guessing (common
+  constitution §2).
+- I committed nothing new. The branch is the same as at the start of the run.
+
+## What I couldn't do
+
+- C-1: the link map for all 12 products, and running the script to make
+  `evidence/lists.md`.
+- C-3 check by hand and C-4 e2e run: the stack is down. Q6's answer leaves
+  these to the tester.
 
 ## State of the claims
 
 | Claim | State |
 |---|---|
-| C-1 sensible hand-picked lists | **Not shown.** `related-links.json` holds only the dripper's trap links. The other 10 products' names aren't known, so the map can't be written, and `scripts/related-lists.mjs` can't run. |
-| C-2 only orderable shown | Unit tests pass (from b52e21e). Not seen on the real seed. |
-| C-3 one click adds | Component tests pass. Not checked by hand and no screenshot: no stack. |
-| C-4 form untouched | Existing unit tests pass unchanged. `e2e/orders.spec.ts` not run: no stack. |
-
-## Decisions
-
-- Didn't invent product names for the 10 unknown products. The claim is
-  about *this* catalog, and made-up products would make C-1 meaningless.
-- Didn't try to start a stack: web has no compose file, the dev-env repo
-  isn't readable from this run, and the plan forbids touching the dev
-  environment.
-
-## Couldn't do
-
-C-1, C-3's check by hand, and C-4's e2e run. All three need the seeded
-catalog. Blocked on a question to the maintainer.
+| C-1 | Not tested: no catalog. Script written, never run. |
+| C-2 | Unit tests for the seed's traps pass (`src/lib/related.test.ts`). |
+| C-3 | Component test passes (`OrderFormPage.test.tsx`). No check by hand yet. |
+| C-4 | Existing unit tests pass unchanged. e2e not run (no stack). |
 
 ## How to run what exists
 
 ```
 npm install
-npm test                                  # unit + component tests
-node scripts/related-lists.mjs http://localhost:7082 > lists.md   # needs the seeded stack
-npm run dev                               # order form at /orders/new, needs the stack
+npm test
+node scripts/related-lists.mjs http://localhost:7082 > lists.md   # needs the seeded catalog-service
 ```

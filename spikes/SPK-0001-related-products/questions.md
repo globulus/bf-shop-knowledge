@@ -59,3 +59,13 @@ At 2026-12-14 ~11:56 a fetch of http://localhost:7082/api/products?activeOnly=fa
 - Give the builder read access to the dev-env repo and permission to run its docker compose up
 
 **Answer** (the suggestion, taken by globulus, 2026-12-14): Paste the 12 seeded products (id, name, description, category, active, price) into questions.md, so C-1 can be done offline now; C-3 by hand and C-4 e2e are left for the tester (suggested, since the stack failed to come up twice)
+
+## 7. SPK-0001: Q6's answer says the 12 seeded products would be pasted into questions.md, but questions.md holds no product list. Can you paste them (id, name, description, category id/name, active, price) into questions.md, or make the seeded catalog reachable some other way?
+
+At 2026-12-14 ~11:58, http://localhost:7082/api/products?activeOnly=false&pageSize=200 returned ECONNREFUSED, and `docker compose ls -a` lists no projects. questions.md ends at Q6's answer line, with no product table. Reading other files in the spike folder (research.md) was refused. Only products 1, 2, 6, 11 and 12 are known. C-1 asks whether hand-picked lists are sensible on this catalog, so lists written for an invented catalog would prove nothing.
+
+- Paste the 12 seeded products into questions.md (id, name, description, category, active, price) *(suggested)*
+- Start the seeded dev stack and check it from the builder's machine and user right before the run
+- Give the builder read access to dev-env's seed/catalog.sql
+
+**Not answered yet.**
