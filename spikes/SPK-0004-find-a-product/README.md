@@ -6,14 +6,14 @@ state: done
 verdict: yes
 repo: web
 base: 38105a3b229d27c7eebe0b62527c99dd94347366
-promoted: null
+promoted: NOTE-20261214-spk-0004-find-a-product
 ---
 
 # SPK-0004: Find a product
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: done, yes, it works.
+Now: done, yes, it works; became NOTE-20261214-spk-0004-find-a-product (#10).
 
 | File | What it holds |
 |---|---|
