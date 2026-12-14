@@ -8,7 +8,7 @@ The note says 'on each product'. The web has no product page, and the cart only 
 - On a new page for each product, with a cart shared between pages
 - Both
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): On the order form, under the products already chosen (planned for the spike)
 
 ## 2. Should related products be things that go with the product (grinder → beans) or alternatives to it (grinder → another grinder)?
 
@@ -18,7 +18,7 @@ The note's aim is bigger orders. The research credits complements with that, and
 - Alternatives
 - Both, in separate lists
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Things that go with it (complements)
 
 ## 3. How many products does the real catalog have, and would the shop's staff keep a list of related products by hand for each one (in the database, since there is no admin screen)?
 
@@ -28,4 +28,4 @@ Hand-picked links work for a dozen products. For hundreds, rules per category or
 - More; links must come from rules or order history
 - Not known yet
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Under ~100 products; staff keep the links by hand
