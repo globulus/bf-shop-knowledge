@@ -4,7 +4,7 @@
    orders, does the button usually place the order at once or fill the cart
    for review? What do well-known shops do, and what do usability studies say
    about each?
-2. When a customer re-orders a past order in an online shop, how do established
+2. When a customer re-orders a past order in an online the product, how do established
    shops show the items that can no longer be bought (discontinued, out of
    stock, no longer priced)? Are they left out with a notice, shown disabled,
    or offered a substitute? What do UX guidelines (for example Baymard
