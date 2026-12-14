@@ -39,3 +39,13 @@ The plan has the builder write related-links.json from the seed's 12 product nam
 - Paste the 12 seeded products (id, name, category, active, price) into the spike's questions.md
 
 **Answer** (the suggestion, taken by globulus, 2026-12-14): Start and seed the dev-env stack before the next build run (also enables the C-3 check by hand and the e2e run for C-4)
+
+## 5. The SPK-0001 dev stack (catalog-service on :7082 with the seed) still isn't running, although Q4's answer said it would be. How should the builder get the seeded catalog?
+
+At 2026-12-14 ~11:55 a fetch of http://localhost:7082/api/products returned ECONNREFUSED, as did ports 5173, 7080, 7081, 7083, 8080, 8081 and 3000. `docker compose ls -a` lists no projects. web has no compose file, and the dev-env repo isn't readable from this run. Only 5 of the 12 seeded products are known (ids 1, 2, 6, 11 and 12). C-1 needs all 12 to write the link map and run scripts/related-lists.mjs. C-3's check by hand and C-4's e2e run need the stack too.
+
+- Start and seed the dev-env stack and confirm it is up (curl :7082/api/products) before the next build run *(suggested)*
+- Give the builder read access to the dev-env repo and permission to run its docker compose up
+- Paste the 12 seeded products (id, name, description, category, active, price) into questions.md, so C-1 can be done offline; C-3 by hand and C-4 e2e stay open
+
+**Not answered yet.**

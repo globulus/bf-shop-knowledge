@@ -4,9 +4,9 @@
 
 | File | Mark | What to know |
 |---|---|---|
-| `scripts/related-lists.mjs` | throwaway | C-1 comparison script, not yet run (no stack) |
-| `src/lib/related-links.json` | throwaway | only the dripper's two trap links (6 -> 12, 11); the curated map for C-1 is not written yet |
-| `src/lib/related.test.ts` | needs work | covers C-2's traps and merge/cap rules on made-up products; would move with the real data source |
-| `src/lib/related.ts` | needs work | relatedFor is right for the sketch; for real the links come from catalog-service, not a static JSON import |
-| `src/pages/OrderFormPage.test.tsx` | needs work | two new tests for C-3/C-4 with mocked links; existing tests untouched |
-| `src/pages/OrderFormPage.tsx` | needs work | block works and is tested, but text is hard-coded English (no localization mechanism) and the status line is visible rather than visually hidden |
+| `scripts/related-lists.mjs` | throwaway | the C-1 comparison script, never run because the catalog API was unreachable |
+| `src/lib/related-links.json` | throwaway | holds only the dripper's two trap links; the seed catalog wasn't available |
+| `src/lib/related.test.ts` | needs work | covers C-2's traps, but on a made-up fixture rather than seed data |
+| `src/lib/related.ts` | needs work | the merge, filter and cap logic is sound and tested; the links come from a static file, not catalog-service |
+| `src/pages/OrderFormPage.test.tsx` | needs work | new C-3/C-4 tests pass, but they mock the link file |
+| `src/pages/OrderFormPage.tsx` | throwaway | sketch block with hard-coded English and inline styles |
