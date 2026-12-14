@@ -48,4 +48,4 @@ At 2026-12-14 ~11:55 a fetch of http://localhost:7082/api/products returned ECON
 - Give the builder read access to the dev-env repo and permission to run its docker compose up
 - Paste the 12 seeded products (id, name, description, category, active, price) into questions.md, so C-1 can be done offline; C-3 by hand and C-4 e2e stay open
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Start and seed the dev-env stack and confirm it is up (curl :7082/api/products) before the next build run
