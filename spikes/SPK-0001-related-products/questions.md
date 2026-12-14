@@ -79,3 +79,13 @@ The task input names no dev-env path, and no extra working directory points to i
 - Start the seeded stack and check :7082 from the builder's user right before launching the run
 
 **Answer** (the suggestion, taken by globulus, 2026-12-14): Add the dev-env repo (or just its seed/ folder) as an additional working directory of the build run and give its path in the task input
+
+## 9. SPK-0001: Q8's answer (add the dev-env repo as a working directory and name its path in the task input) didn't reach this run. No dev-env path was in the task input. Can the orchestrator's run config add it, or can someone paste the 12 seeded products straight into questions.md as a table?
+
+At 2026-12-14 ~12:02, :7082 returned ECONNREFUSED and `docker compose ls -a` listed no projects. The only extra working directories were knowledge-main and the run folder. Read was refused on code-main/seed/catalog.sql and repos/Shop/dev-env/seed/catalog.sql, and ls of worktrees/Shop was refused. Q4–Q8 were each answered, but none of the answers changed this run's environment. A direct paste into questions.md is the one option that needs no change to the environment. C-1 can't be judged on made-up products.
+
+- Paste the 12 seeded products (id, name, description, category id/name, active, price) as a table into questions.md *(suggested)*
+- Fix the build run's config so the dev-env repo's seed/ folder is an additional working directory, and check that it shows up in the task input before the run is launched
+- Close C-1 as untestable in this setup and hand the spike to the tester with C-2/C-3 shown by unit tests only
+
+**Not answered yet.**
