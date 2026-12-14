@@ -8,7 +8,7 @@ The plan matches the product's description and its category name. If customers u
 - Keywords or tags that staff add to each product
 - Words customers use that are in no product text (synonyms)
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): The product's description and its category (e.g. 'brewing', 'for espresso')
 
 ## 2. Does 'it has to work on a phone' mean the web shop opened in a phone's browser, the mobile app, or both?
 
@@ -18,7 +18,7 @@ The spike builds and shows the web shop in a phone-sized browser. The mobile app
 - Only the web shop in a phone's browser
 - Only the mobile app
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Both the web shop on a phone and the mobile app
 
 ## 3. About how many products are in the shop now, and how many do you expect in a year or two?
 
@@ -28,7 +28,7 @@ The prototype loads the whole catalog into the page and searches it there, cappe
 - 1,000 to 10,000
 - More than 10,000
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Under 1,000
 
 ## 4. Are product names and descriptions filled in on the live shop, and in which language? Do customers type without accents (e.g. 'cevapi' for 'ćevapi')?
 
@@ -38,4 +38,4 @@ Matching on purpose only works if the descriptions say what the product is for. 
 - Descriptions are mostly empty
 - English only
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Descriptions are filled in, mixed Croatian and English; ignore accents

@@ -2,7 +2,7 @@
 id: SPK-0004
 kind: tied
 effort: feature
-state: waiting
+state: running
 verdict: null
 repo: web
 base: null
@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: waits for 4 answer(s).
+Now: at its build.
 
 | File | What it holds |
 |---|---|
