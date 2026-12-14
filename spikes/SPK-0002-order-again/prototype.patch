@@ -64,10 +64,10 @@ index f6f869983cdf354769dbefad9ab9a33bea4b43b4..0f1045c59bb12fca0a3a2ccb32594789
    padding: 0.1rem 0.4rem;
 diff --git a/src/lib/reorder.test.ts b/src/lib/reorder.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..be7f9d42edbe67903b05fd42903c160144252248
+index 0000000000000000000000000000000000000000..d2a63ed65b64c23c84ef8765de7390a634967d2d
 --- /dev/null
 +++ b/src/lib/reorder.test.ts
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,393 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 +import type { Product } from '../api/client'
 +import { catalogGet, fail, holdBack, mockCatalog, mockOrders, ordersGet, resetApiMocks, sampleCatalog } from '../test/api-mock'
@@ -191,6 +191,7 @@ index 0000000000000000000000000000000000000000..be7f9d42edbe67903b05fd42903c1601
 +    expect(leftOutText({ ...base, reason: 'no-price' })).toBe('Jug: has no price at the moment')
 +    expect(leftOutText({ ...base, reason: 'other-currency', currency: 'CHF' })).toBe('Jug: now sold in CHF')
 +    expect(leftOutText({ ...base, reason: 'unchecked' })).toBe("Jug: couldn't be checked")
++    expect(leftOutText({ ...base, reason: 'no-quantity' })).toBe('Jug: had no quantity in the old order')
 +  })
 +})
 +
@@ -300,6 +301,46 @@ index 0000000000000000000000000000000000000000..be7f9d42edbe67903b05fd42903c1601
 +    expect(Object.keys(plan.cart).length + plan.leftOut.length).toBe(expected)
 +    expect(plan.cart).toEqual({ 1: 3, 2: 1 })
 +    expect(plan.leftOut.map((l) => l.reason)).toEqual(['unchecked', 'missing', 'inactive', 'no-price', 'other-currency', 'unchecked'])
++  })
++
++  it('names an orderable product whose lines have no quantity or 0, and keeps it out of the form', () => {
++    const lines = [
++      { productId: 1, productName: 'Espresso beans 1kg', unitPrice: 18.9 },
++      { productId: 2, productName: 'Hand grinder', quantity: 0, unitPrice: 64 },
++      { productId: 3, productName: 'Kept', quantity: 1, unitPrice: 10 },
++    ]
++    const lookups = new Map([1, 2, 3].map((id) => [id, found(product(id))]))
++
++    const plan = planReorder(1, lines, 'EUR', lookups)
++
++    expect(plan.cart).toEqual({ 3: 1 })
++    expect(plan.products.map((p) => p.id)).toEqual([3])
++    expect(plan.priceChanges).toEqual([])
++    expect(plan.leftOut.map(leftOutText)).toEqual([
++      'Espresso beans 1kg: had no quantity in the old order',
++      'Hand grinder: had no quantity in the old order',
++    ])
++    // Distinct products 1-3, every one in the cart or named.
++    expect(Object.keys(plan.cart).length + plan.leftOut.length).toBe(3)
++  })
++
++  it('takes a product over when only one of its lines has no quantity', () => {
++    const lines = [
++      { productId: 1, productName: 'Twice', unitPrice: 10 },
++      { productId: 1, productName: 'Twice', quantity: 2, unitPrice: 10 },
++    ]
++
++    const plan = planReorder(1, lines, 'EUR', new Map([[1, found(product(1))]]))
++
++    expect(plan.cart).toEqual({ 1: 2 })
++    expect(plan.leftOut).toEqual([])
++  })
++
++  it('has nothing orderable when the only product has no quantity', () => {
++    const plan = planReorder(1, [{ productId: 1, productName: 'Espresso beans 1kg', unitPrice: 18.9 }], 'EUR', new Map([[1, found(product(1))]]))
++
++    expect(hasOrderableLines(plan)).toBe(false)
++    expect(plan.leftOut.map(leftOutText)).toEqual(['Espresso beans 1kg: had no quantity in the old order'])
 +  })
 +
 +  it('keeps the old order’s customer and line order', () => {
@@ -422,10 +463,10 @@ index 0000000000000000000000000000000000000000..be7f9d42edbe67903b05fd42903c1601
 +})
 diff --git a/src/lib/reorder.ts b/src/lib/reorder.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..59a29d68f11f857ec59c618aa46b04510b1565e7
+index 0000000000000000000000000000000000000000..e7d477ce49ec999b13a2d96de441bed4fe40eafc
 --- /dev/null
 +++ b/src/lib/reorder.ts
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,290 @@
 +import { catalogApi, errorMessage, ordersApi, type OrderLine, type Product } from '../api/client'
 +import { setQuantity, toOrderLines, type Cart } from './cart'
 +import { formatMoney } from './money'
@@ -448,9 +489,10 @@ index 0000000000000000000000000000000000000000..59a29d68f11f857ec59c618aa46b0451
 + * orders-service refuses a product (OrderService.createOrder); `unchecked`
 + * means the product lookup itself failed or timed out. `refused` is for a
 + * product orders-service refused at placing although catalog-service shows
-+ * nothing wrong with it.
++ * nothing wrong with it. `no-quantity` is an orderable product whose old
++ * lines came without a quantity (or with 0), so there is nothing to fill in.
 + */
-+export type LeftOutReason = 'missing' | 'inactive' | 'no-price' | 'other-currency' | 'unchecked' | 'refused'
++export type LeftOutReason = 'missing' | 'inactive' | 'no-price' | 'other-currency' | 'unchecked' | 'refused' | 'no-quantity'
 +
 +export type LeftOut = {
 +  /** Null for an old line that came without a product ID. */
@@ -568,6 +610,16 @@ index 0000000000000000000000000000000000000000..59a29d68f11f857ec59c618aa46b0451
 +    }
 +  })
 +
++  // `quantity` is optional in the answer; an orderable product whose lines add
++  // up to nothing would be in neither list, so it is named instead.
++  for (const [productId, product] of products) {
++    if (cart[productId]) continue
++    products.delete(productId)
++    priceChanges.delete(productId)
++    const productName = lines.find((l) => l.productId === productId)?.productName ?? product.name ?? `Product ${productId}`
++    leftOut.set(productId, { productId, productName, reason: 'no-quantity' })
++  }
++
 +  return {
 +    orderId,
 +    customerId,
@@ -600,6 +652,8 @@ index 0000000000000000000000000000000000000000..59a29d68f11f857ec59c618aa46b0451
 +      return `${line.productName}: couldn't be checked`
 +    case 'refused':
 +      return `${line.productName}: can't be ordered at the moment`
++    case 'no-quantity':
++      return `${line.productName}: had no quantity in the old order`
 +  }
 +}
 +
@@ -704,16 +758,17 @@ index 0000000000000000000000000000000000000000..59a29d68f11f857ec59c618aa46b0451
 +  }
 +}
 diff --git a/src/pages/OrderFormPage.test.tsx b/src/pages/OrderFormPage.test.tsx
-index 51b1525669e1100c725d783a12b3b0218b7d5348..8bdcbcec0b4b9ade63b528697fdc165cfae1385a 100644
+index 51b1525669e1100c725d783a12b3b0218b7d5348..fe9d075155962f091cda9aef413aa3dba68a507d 100644
 --- a/src/pages/OrderFormPage.test.tsx
 +++ b/src/pages/OrderFormPage.test.tsx
 @@ -1,9 +1,26 @@
 -import { render, screen } from '@testing-library/react'
 +import { act, render, screen, waitFor, within } from '@testing-library/react'
  import userEvent from '@testing-library/user-event'
- import { MemoryRouter, Route, Routes } from 'react-router-dom'
+-import { MemoryRouter, Route, Routes } from 'react-router-dom'
 -import { beforeEach, describe, expect, it, vi } from 'vitest'
 -import { catalogGet, fail, ok, ordersPost, resetApiMocks, sampleProducts } from '../test/api-mock'
++import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 +import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 +import { getCustomerId, setCustomerId } from '../lib/customer'
 +import { REORDER_TIMEOUT_MS } from '../lib/reorder'
@@ -737,7 +792,7 @@ index 51b1525669e1100c725d783a12b3b0218b7d5348..8bdcbcec0b4b9ade63b528697fdc165c
  
  vi.mock('../api/client', async (orig) => ({
    ...(await orig<typeof import('../api/client')>()),
-@@ -79,3 +96,450 @@ describe('OrderFormPage', () => {
+@@ -79,3 +96,542 @@ describe('OrderFormPage', () => {
      expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
    })
  })
@@ -1179,6 +1234,98 @@ index 51b1525669e1100c725d783a12b3b0218b7d5348..8bdcbcec0b4b9ade63b528697fdc165c
 +    })
 +  })
 +
++  describe('C-9, C-12: `from` changes while the page stays mounted', () => {
++    // The shop's nav link, and the browser's Back, within one router.
++    function Nav() {
++      const go = useNavigate()
++      return (
++        <nav>
++          <Link to="/orders/new">New order</Link>
++          <Link to="/orders/new?from=9">Order 9 again</Link>
++          <button type="button" onClick={() => go(-1)}>
++            Back
++          </button>
++        </nav>
++      )
++    }
++
++    function renderWithNav(url: string) {
++      return render(
++        <MemoryRouter initialEntries={[url]}>
++          <Nav />
++          <Routes>
++            <Route path="/orders/new" element={<OrderFormPage />} />
++            <Route path="/orders" element={<OrderListPage />} />
++          </Routes>
++        </MemoryRouter>,
++      )
++    }
++
++    beforeEach(() => setCustomerId('customer-a'))
++
++    it('shows the plain form for the remembered customer after "New order", and places it for them', async () => {
++      ordersPost.mockReturnValue(ok({ id: 53, status: 'PLACED' }))
++      renderWithNav('/orders/new?from=14')
++      await screen.findByText('Filled in from order #14. Check it, then place the order.')
++      expect(screen.getByLabelText('Customer ID')).toHaveValue('customer-b')
++
++      await userEvent.click(screen.getByRole('link', { name: 'New order' }))
++
++      const beans = await screen.findByLabelText('Quantity of Espresso beans 1kg')
++      expect(screen.getByLabelText('Customer ID')).toHaveValue('customer-a')
++      expect(screen.queryByText(/Filled in from order/)).not.toBeInTheDocument()
++      expect(screen.getByRole('status')).toBeEmptyDOMElement()
++      expect(screen.getByRole('status')).not.toHaveAttribute('class')
++      expect(beans).toHaveValue(0)
++      expect(productNames()).toEqual(['Espresso beans 1kg', 'Hand grinder'])
++      expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
++
++      await userEvent.type(screen.getByLabelText('Quantity of Hand grinder'), '1')
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++      expect(ordersPost).toHaveBeenCalledWith('/api/v1/orders', {
++        body: { customerId: 'customer-a', lines: [{ productId: 2, quantity: 1 }] },
++      })
++    })
++
++    it('finds the form busy again on Back to ?from=, so nothing typed is overwritten', async () => {
++      renderWithNav('/orders/new?from=14')
++      await screen.findByText('Filled in from order #14. Check it, then place the order.')
++      await userEvent.click(screen.getByRole('link', { name: 'New order' }))
++      await waitFor(() => expect(screen.queryByText(/Filled in from order/)).not.toBeInTheDocument())
++      const held = holdBackOrder(14)
++
++      await userEvent.click(screen.getByRole('button', { name: 'Back' }))
++
++      const beans = await screen.findByLabelText('Quantity of Espresso beans 1kg')
++      const form = beans.closest('form')!
++      await waitFor(() => expect(held.requests).toBe(1))
++      expect(form).toHaveAttribute('aria-busy', 'true')
++      expect(beans).toBeDisabled()
++      expect(screen.getByLabelText('Customer ID')).toBeDisabled()
++      expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
++      await userEvent.type(beans, '5')
++      expect(beans).toHaveValue(0)
++
++      held.answer(order(14))
++
++      await screen.findByText('Filled in from order #14. Check it, then place the order.')
++      expect(form).not.toHaveAttribute('aria-busy')
++      expect(screen.getByLabelText('Quantity of Espresso beans 1kg')).toHaveValue(1)
++      expect(screen.getByLabelText('Customer ID')).toHaveValue('customer-b')
++    })
++
++    it('drops the error of one order when another is opened', async () => {
++      renderWithNav('/orders/new?from=404')
++      await screen.findByText('Order 404 not found')
++
++      await userEvent.click(screen.getByRole('link', { name: 'Order 9 again' }))
++
++      await screen.findByText('Filled in from order #9. Check it, then place the order.')
++      expect(screen.queryByText('Order 404 not found')).not.toBeInTheDocument()
++    })
++  })
++
 +  describe('C-16: an order without lines', () => {
 +    it('keeps the customer on the list with a sentence', async () => {
 +      renderAt('/orders/new?from=15')
@@ -1189,10 +1336,10 @@ index 51b1525669e1100c725d783a12b3b0218b7d5348..8bdcbcec0b4b9ade63b528697fdc165c
 +  })
 +})
 diff --git a/src/pages/OrderFormPage.tsx b/src/pages/OrderFormPage.tsx
-index ad713d41386434fd9fa556e6520258b12cd9ee36..1830c985acdccf9898d9a638e678e72365d5885e 100644
+index ad713d41386434fd9fa556e6520258b12cd9ee36..33c01bf45b7141477f6cfbcfc0b7d5e8be606b65 100644
 --- a/src/pages/OrderFormPage.tsx
 +++ b/src/pages/OrderFormPage.tsx
-@@ -1,18 +1,40 @@
+@@ -1,18 +1,48 @@
 -import { useEffect, useMemo, useState, type FormEvent } from 'react'
 -import { useNavigate } from 'react-router-dom'
 +import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -1215,10 +1362,18 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..1830c985acdccf9898d9a638e678e723
 +} from '../lib/reorder'
  
  export default function OrderFormPage() {
-   const navigate = useNavigate()
 +  const [params] = useSearchParams()
 +  const fromParam = Number(params.get('from'))
 +  const fromId = Number.isInteger(fromParam) && fromParam > 0 ? fromParam : null
++  // /orders/new and /orders/new?from=N are one route, so the page stays mounted
++  // when the "New order" link or Back changes `from`. A form of its own per
++  // `from` starts from nothing each time: no re-order, customer or quantities
++  // of another order are kept, and a new check finds the form busy.
++  return <OrderForm key={fromId ?? 'plain'} fromId={fromId} />
++}
++
++function OrderForm({ fromId }: { fromId: number | null }) {
+   const navigate = useNavigate()
    const [products, setProducts] = useState<Product[]>([])
    const [loadError, setLoadError] = useState<string | null>(null)
 +  const [plan, setPlan] = useState<ReorderPlan | null>(null)
@@ -1235,7 +1390,7 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..1830c985acdccf9898d9a638e678e723
  
    useEffect(() => {
      catalogApi
-@@ -28,28 +50,84 @@ export default function OrderFormPage() {
+@@ -28,28 +58,84 @@ export default function OrderFormPage() {
        .catch(() => setLoadError('Could not load products.'))
    }, [])
  
@@ -1326,7 +1481,7 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..1830c985acdccf9898d9a638e678e723
          return
        }
        navigate(`/orders?placed=${data.id}`)
-@@ -63,15 +141,47 @@ export default function OrderFormPage() {
+@@ -63,15 +149,47 @@ export default function OrderFormPage() {
    return (
      <section>
        <h1>New order</h1>
@@ -1376,7 +1531,7 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..1830c985acdccf9898d9a638e678e723
  
          <table>
            <thead>
-@@ -82,28 +192,35 @@ export default function OrderFormPage() {
+@@ -82,28 +200,35 @@ export default function OrderFormPage() {
              </tr>
            </thead>
            <tbody>
