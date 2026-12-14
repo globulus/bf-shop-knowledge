@@ -29,6 +29,8 @@ terms are added by the synthesizer and reviewed in the PR that adds them.
 | — | Order status | `OrderStatus`: `PLACED`, `SHIPPED`, `CANCELLED` | Where an order is; only a placed order can be cancelled. | web: `src/pages/OrderListPage.tsx:8` |
 | — | Customer ID | `customerId` | The text that identifies a customer while there is no login. | web: `src/lib/customer.ts:1-3` |
 | — | Product | `Product` | An item in the catalog: SKU, name, optional description and category, active flag. | catalog-service `model/Product.java` |
+| — | Product description | `description` | A product's optional free text of up to 2,000 characters; the product search reads it for what the product is for (DEC-0010). | catalog-service `db/migration/V1__init.sql:7-15`; NOTE-20261214-spk-0004-find-a-product |
+| — | Product search | `productSearch` | Narrowing the product list as the customer types, by the product's name, SKU, category name or description, ignoring case and accents, name matches first (FR-0004, FR-0006). | NOTE-20261214-spk-0004-find-a-product; web prototype `src/lib/productSearch.ts` (SPK-0004) |
 | — | SKU | `sku` | A product's unique stock-keeping code, stored trimmed and upper-case. | catalog-service `service/CatalogService.java:56` |
 | — | Category | `Category` | A named group of products with a unique URL-safe slug. | catalog-service `model/Category.java` |
 | — | Slug | `slug` | A category's unique key of lower-case letters, digits and hyphens. | catalog-service `web/dto/CategoryDto.java:10` |
