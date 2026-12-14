@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: at its research.
+Now: at its plan.
 
 A greenfield spike: it looked at none of the product's requirements, decisions or code.
 
@@ -22,3 +22,4 @@ A greenfield spike: it looked at none of the product's requirements, decisions o
 | [notes/](notes/) | what was asked, in the words of whoever asked |
 | [fit.md](fit.md) | what exists, where the idea fits, what it contradicts |
 | [research-questions.md](research-questions.md) | what was asked of the open web |
+| [research.md](research.md) | what the web said, with its sources |
