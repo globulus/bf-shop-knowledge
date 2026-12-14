@@ -2,8 +2,8 @@
 id: SPK-0002
 kind: tied
 effort: poc
-state: running
-verdict: null
+state: done
+verdict: yes
 repo: web
 base: 38105a3b229d27c7eebe0b62527c99dd94347366
 promoted: null
@@ -13,10 +13,11 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: at its report.
+Now: done, yes, it works.
 
 | File | What it holds |
 |---|---|
+| [report.md](report.md) | the answer, what shows it, and what a real build would take |
 | [notes/](notes/) | what was asked, in the words of whoever asked |
 | [fit.md](fit.md) | what exists, where the idea fits, what it contradicts |
 | [research-questions.md](research-questions.md) | what was asked of the open web |
