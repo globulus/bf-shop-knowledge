@@ -68,4 +68,4 @@ At 2026-12-14 ~11:58, http://localhost:7082/api/products?activeOnly=false&pageSi
 - Start the seeded dev stack and check it from the builder's machine and user right before the run
 - Give the builder read access to dev-env's seed/catalog.sql
 
-**Not answered yet.**
+**Answer** (globulus, 2026-12-14): Give the builder read access to dev-env's seed/catalog.sql
