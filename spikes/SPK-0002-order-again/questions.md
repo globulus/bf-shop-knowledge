@@ -7,7 +7,7 @@ The notes say "order the same products again, without putting them together one 
 - Fill the order form; the customer reviews it and clicks "Place order" *(suggested)*
 - Place the order at once
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Fill the order form; the customer reviews it and clicks "Place order"
 
 ## 2. What should happen to products of the old order that can't be ordered any more (removed, no longer sold, no price, or sold in another currency now)?
 
@@ -17,7 +17,7 @@ The notes ask exactly this (notes/reorder.md:7). The plan leaves them out and na
 - Refuse the whole re-order until the customer removes them
 - Offer a replacement product
 
-**Not answered yet.**
+**Answer** (globulus, 2026-12-14): Leave them out and name each one with its reason. If nothing of the old order can be ordered any more, don't open the form: say so on the My orders page instead.
 
 ## 3. When a product costs something else now, is it enough to show the old and the new price on the form before ordering, with the order charged at today's price?
 
@@ -27,7 +27,7 @@ orders-service always charges today's price. Charging the old price would need a
 - Charge the old price
 - Show only today's price, without pointing out the change
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Yes: show old → new price, charge today's price
 
 ## 4. Can every order be ordered again, including cancelled and shipped ones? And should the old order's delivery note be copied into the new one?
 
@@ -37,4 +37,4 @@ The plan puts "Order again" on every row and leaves the note empty. Copying an o
 - Only shipped orders can be re-ordered; the note is not copied
 - Every order can be re-ordered; the note is copied for the customer to edit
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Every order can be re-ordered; the delivery note is not copied
