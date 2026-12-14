@@ -1,9 +1,9 @@
 ---
 id: SPK-0002
 kind: tied
-effort: poc
-state: done
-verdict: yes
+effort: feature
+state: waiting
+verdict: null
 repo: web
 base: 38105a3b229d27c7eebe0b62527c99dd94347366
 promoted: null
@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: done, yes, it works.
+Now: waits for 1 answer(s).
 
 | File | What it holds |
 |---|---|

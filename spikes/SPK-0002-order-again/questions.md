@@ -38,3 +38,13 @@ The plan puts "Order again" on every row and leaves the note empty. Copying an o
 - Every order can be re-ordered; the note is copied for the customer to edit
 
 **Answer** (the suggestion, taken by globulus, 2026-12-14): Every order can be re-ordered; the delivery note is not copied
+
+## 5. When a customer clicks "Order again" on an old order, whose order should the new one be: the old order's customer, or the customer ID the shop remembers on this browser?
+
+The web shop has no login. The order list can show any customer's orders: its Customer ID filter starts from the remembered ID but can be changed without being remembered (web src/pages/OrderListPage.tsx:13,73-79). Only the order form remembers an ID (OrderFormPage.tsx:46). So after looking at customer B's orders, "Order again" would open a form for the remembered customer A, and the order would be placed for A. The plan assumes the old order's customer, editable in the form (claim C-12). If the answer is the remembered ID, C-12 changes to keep today's behaviour.
+
+- The old order's customer, shown in the Customer ID field and still editable (suggested) *(suggested)*
+- The customer ID remembered on this browser, as the order form does today
+- The old order's customer, and the field cannot be changed
+
+**Not answered yet.**
