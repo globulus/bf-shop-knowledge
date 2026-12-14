@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: at its test.
+Now: at its review.
 
 | File | What it holds |
 |---|---|
