@@ -1,0 +1,40 @@
+# SPK-0002: questions and answers
+
+## 1. When a customer clicks "Order again", should it fill the order form for them to review, or place the new order at once?
+
+The notes say "order the same products again, without putting them together one by one" (notes/reorder.md:3-5), which fits both. Placing at once would charge today's prices without the customer seeing them. The whole plan (the notice, the claims C-1 to C-6) assumes the form is filled for review.
+
+- Fill the order form; the customer reviews it and clicks "Place order" *(suggested)*
+- Place the order at once
+
+**Not answered yet.**
+
+## 2. What should happen to products of the old order that can't be ordered any more (removed, no longer sold, no price, or sold in another currency now)?
+
+The notes ask exactly this (notes/reorder.md:7). The plan leaves them out and names them. A replacement would need data the catalog doesn't have (no "replaced by" field).
+
+- Leave them out of the new order and name each one with its reason *(suggested)*
+- Refuse the whole re-order until the customer removes them
+- Offer a replacement product
+
+**Not answered yet.**
+
+## 3. When a product costs something else now, is it enough to show the old and the new price on the form before ordering, with the order charged at today's price?
+
+orders-service always charges today's price. Charging the old price would need an API change. The plan shows both prices and charges today's.
+
+- Yes: show old → new price, charge today's price *(suggested)*
+- Charge the old price
+- Show only today's price, without pointing out the change
+
+**Not answered yet.**
+
+## 4. Can every order be ordered again, including cancelled and shipped ones? And should the old order's delivery note be copied into the new one?
+
+The plan puts "Order again" on every row and leaves the note empty. Copying an old note (for example "leave it with the neighbour") could send an outdated instruction with a new delivery.
+
+- Every order can be re-ordered; the delivery note is not copied *(suggested)*
+- Only shipped orders can be re-ordered; the note is not copied
+- Every order can be re-ordered; the note is copied for the customer to edit
+
+**Not answered yet.**
