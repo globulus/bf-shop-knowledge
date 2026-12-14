@@ -6,14 +6,14 @@ state: done
 verdict: yes
 repo: web
 base: null
-promoted: null
+promoted: NOTE-20261214-spk-0005-brew-calculator
 ---
 
 # SPK-0005: Brew calculator
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: done, yes, it works.
+Now: done, yes, it works; became NOTE-20261214-spk-0005-brew-calculator (#12).
 
 A greenfield spike: it looked at none of the product's requirements, decisions or code.
 

@@ -5,7 +5,14 @@ terms are added by the synthesizer and reviewed in the PR that adds them.
 
 | Croatian | English | Code name | Definition | Source |
 |---|---|---|---|---|
+| — | Absorption | `absorption` | Grams of water the coffee grounds keep per gram of coffee, so the water to pour is more than the drink; 2 for pour-over and French press (DEC-0024). | NOTE-20261214-spk-0005-brew-calculator; prototype `src/brew.ts:15-16` (SPK-0005) |
+| — | Brew calculator | `BrewCalculator` | The web shop's page that turns a brewing method and an amount into grams of coffee and water to pour, or espresso in the cup (FR-0007). | NOTE-20261214-spk-0005-brew-calculator; prototype `src/BrewCalculator.tsx` (SPK-0005) |
+| — | Brew ratio | `ratio` | Grams of water poured per gram of coffee for a brewing method: 16 for pour-over, 14 for French press (DEC-0024). | NOTE-20261214-spk-0005-brew-calculator; prototype `src/brew.ts:13-14` (SPK-0005) |
+| — | Brewing method | `Method`: `pourOver`, `frenchPress`, `espresso` | How the coffee is made: pour-over, French press or espresso, the three the brew calculator offers. | NOTE-20261214-spk-0005-brew-calculator; prototype `src/brew.ts:7` (SPK-0005) |
+| — | Coffee dose | `coffeeG` | The grams of ground coffee the brew calculator tells the customer to weigh, a whole number. | NOTE-20261214-spk-0005-brew-calculator; prototype `src/brew.ts:49-50` (SPK-0005) |
+| — | Cup yield | `yieldG` | The grams of espresso in the cup, at which the shot is stopped: 36 g per shot (DEC-0024). | NOTE-20261214-spk-0005-brew-calculator; prototype `src/brew.ts:26-27` (SPK-0005) |
 | napomena za dostavu | delivery note | `deliveryNote` | Optional free text of at most 280 characters that a customer writes when placing an order, with instructions for its delivery; stored with the order and never changed afterwards. Not a dispatch document (otpremnica). | LIN-GTB-2 |
+| — | Espresso shot | `ShotRecipe` (`doseG`, `yieldG`) | One espresso: 18 g of coffee in, 36 g of espresso in the cup; the brew calculator takes 1 to 4 (DEC-0023, DEC-0024). | NOTE-20261214-spk-0005-brew-calculator; prototype `src/brew.ts:22-31` (SPK-0005) |
 | Moje narudžbe | My orders | — | The app's list of the customer's orders (an existing screen; its code name is whatever the mobile repo already uses). | LIN-GTB-2 |
 | — | Product | `ProductResponse`, `productId` | An item for sale: id, SKU, name, description, category, active flag and current price. | mobile `lib/api/generated/catalog/models/product_response.dart` |
 | — | SKU | `sku` | The product's stock-keeping code, shown when a product has no name. | mobile `lib/screens/products_screen.dart:74` |
@@ -49,3 +56,4 @@ terms are added by the synthesizer and reviewed in the PR that adds them.
 | — | Catalog product | `CatalogProduct` | A product as catalog-service returns it: ID, SKU, name, active flag, current price. | orders-service `catalog/CatalogProduct.java` |
 | — | SKU | `sku` | The catalog's stock-keeping code for a product. | orders-service `catalog/CatalogProduct.java` |
 | — | Order confirmation | `sendOrderConfirmation` | Message to the customer that an order was placed, sent after the order is saved. | orders-service `notification/NotificationClient.java` |
+| — | Water to pour | `waterG` | The grams (and millilitres) of water the customer pours for pour-over or French press: the coffee dose times the brew ratio, more than the drink (DEC-0024). | NOTE-20261214-spk-0005-brew-calculator; prototype `src/brew.ts:49` (SPK-0005) |
