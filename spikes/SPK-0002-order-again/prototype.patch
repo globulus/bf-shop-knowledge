@@ -1,3 +1,38 @@
+diff --git a/e2e/reorder.spec.ts b/e2e/reorder.spec.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..335004e83013ad4e7d712a22c18842a7312a8426
+--- /dev/null
++++ b/e2e/reorder.spec.ts
+@@ -0,0 +1,29 @@
++import { expect, test } from '@playwright/test'
++
++// Each run uses its own customer so runs don't see each other's orders.
++const customerId = `e2e-reorder-${Date.now()}`
++
++test('order an old order again', async ({ page }) => {
++  await page.goto('/orders/new')
++  await page.getByLabel('Customer ID').fill(customerId)
++  await page.getByLabel('Quantity of Espresso beans 1kg').fill('2')
++  await page.getByRole('button', { name: 'Place order' }).click()
++  await expect(page).toHaveURL(/\/orders\?placed=\d+/)
++  const oldId = new URL(page.url()).searchParams.get('placed')!
++
++  // The list shows the remembered customer's orders, newest first.
++  const row = page.getByTestId('order-row').first()
++  await expect(row.getByRole('cell').first()).toHaveText(oldId)
++  await row.getByRole('button', { name: 'Order again' }).click()
++
++  await expect(page).toHaveURL(`/orders/new?from=${oldId}`)
++  await expect(page.getByText(`Filled in from order #${oldId}. Check it, then place the order.`)).toBeFocused()
++  await expect(page.getByLabel('Quantity of Espresso beans 1kg')).toHaveValue('2')
++  await expect(page.getByLabel('Customer ID')).toHaveValue(customerId)
++  await page.getByRole('button', { name: 'Place order' }).click()
++
++  await expect(page).toHaveURL(/\/orders\?placed=\d+/)
++  const newId = new URL(page.url()).searchParams.get('placed')!
++  expect(newId).not.toBe(oldId)
++  await expect(page.getByText(`Order #${newId} placed.`)).toBeVisible()
++})
 diff --git a/src/api/client.ts b/src/api/client.ts
 index 908ad0f3b275da6245bdd061e903ce779f97720b..3f03affbd78b3fc45f0dae43b1eb3e3d7551665d 100644
 --- a/src/api/client.ts
@@ -10,16 +45,46 @@ index 908ad0f3b275da6245bdd061e903ce779f97720b..3f03affbd78b3fc45f0dae43b1eb3e3d
  export type OrderSummary = OrdersComponents['schemas']['OrderSummaryDto']
  export type OrderStatus = NonNullable<OrderSummary['status']>
  export type OrderPage = OrdersComponents['schemas']['PageResponseOrderSummaryDto']
+diff --git a/src/index.css b/src/index.css
+index f6f869983cdf354769dbefad9ab9a33bea4b43b4..0f1045c59bb12fca0a3a2ccb32594789071c9c6a 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -113,6 +113,12 @@ button:disabled {
+   margin-bottom: 1rem;
+ }
+ 
++/* A notice that asks the customer to look closer (products left out, prices changed). */
++.notice-warning {
++  background: #fff3cd;
++  border-color: #e6c463;
++}
++
+ .status {
+   font-size: 0.8rem;
+   padding: 0.1rem 0.4rem;
 diff --git a/src/lib/reorder.test.ts b/src/lib/reorder.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..55f8a0e0190e2ba2add359737808dca6632bcaec
+index 0000000000000000000000000000000000000000..be7f9d42edbe67903b05fd42903c160144252248
 --- /dev/null
 +++ b/src/lib/reorder.test.ts
-@@ -0,0 +1,167 @@
-+import { beforeEach, describe, expect, it, vi } from 'vitest'
+@@ -0,0 +1,352 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 +import type { Product } from '../api/client'
-+import { catalogGet, fail, mockCatalog, mockOrders, ordersGet, resetApiMocks, sampleCatalog } from '../test/api-mock'
-+import { hasOrderableLines, leftOutText, loadReorder, planReorder, priceChangeText, type ProductLookup } from './reorder'
++import { catalogGet, fail, holdBack, mockCatalog, mockOrders, ordersGet, resetApiMocks, sampleCatalog } from '../test/api-mock'
++import {
++  hasOrderableLines,
++  leftOutText,
++  loadReorder,
++  noLinesText,
++  oldPriceText,
++  planReorder,
++  priceChangeText,
++  REORDER_TIMEOUT_MS,
++  refusedAtPlacingText,
++  refusedProductId,
++  whyRefused,
++  type ProductLookup,
++} from './reorder'
 +
 +vi.mock('../api/client', async (orig) => ({
 +  ...(await orig<typeof import('../api/client')>()),
@@ -143,8 +208,8 @@ index 0000000000000000000000000000000000000000..55f8a0e0190e2ba2add359737808dca6
 +    if (!result.ok) return
 +    expect(result.plan.cart).toEqual({ 1: 2 })
 +    expect(result.plan.leftOut.map((l) => l.reason)).toEqual(['missing', 'inactive', 'no-price', 'other-currency'])
-+    expect(ordersGet).toHaveBeenCalledWith('/api/v1/orders/{id}', { params: { path: { id: 7 } } })
-+    expect(catalogGet).toHaveBeenCalledWith('/api/products/{id}', { params: { path: { id: 20 } } })
++    expect(ordersGet).toHaveBeenCalledWith('/api/v1/orders/{id}', { params: { path: { id: 7 } }, signal: expect.any(AbortSignal) })
++    expect(catalogGet).toHaveBeenCalledWith('/api/products/{id}', { params: { path: { id: 20 } }, signal: expect.any(AbortSignal) })
 +    expect(catalogGet).toHaveBeenCalledTimes(5)
 +  })
 +
@@ -183,15 +248,194 @@ index 0000000000000000000000000000000000000000..55f8a0e0190e2ba2add359737808dca6
 +    expect(result.ok && result.plan.leftOut.map((l) => l.reason)).toEqual(['unchecked', 'unchecked'])
 +  })
 +})
++
++describe('planReorder: every old line is accounted for', () => {
++  it('names a line without a product ID, by its name when it has one', () => {
++    const lines = [
++      { quantity: 1, unitPrice: 10 },
++      { productName: 'Mystery tin', quantity: 2, unitPrice: 5 },
++    ]
++
++    const plan = planReorder(1, lines, 'EUR', new Map())
++
++    expect(plan.leftOut.map(leftOutText)).toEqual([
++      "Product without a number in the old order: couldn't be checked",
++      "Mystery tin: couldn't be checked",
++    ])
++    expect(plan.leftOut.map((l) => l.productId)).toEqual([null, null])
++  })
++
++  it('names a line without a product name by the catalog’s name', () => {
++    const plan = planReorder(1, [{ productId: 5, quantity: 1, unitPrice: 9 }], 'EUR', new Map([[5, found(product(5, { name: 'Kettle' }))]]))
++
++    expect(plan.priceChanges.map(priceChangeText)).toEqual(['Kettle: €9.00 → €10.00'])
++  })
++
++  it('puts each line in the cart or names it: products plus named lines cover the old order', () => {
++    const lines = [
++      { productId: 1, productName: 'Twice', quantity: 2, unitPrice: 10 },
++      { productId: 1, productName: 'Twice', quantity: 1, unitPrice: 10 },
++      { productId: 2, quantity: 1, unitPrice: 10 },
++      { quantity: 1, unitPrice: 3 },
++      { productId: 3, productName: 'Gone', quantity: 1, unitPrice: 10 },
++      { productId: 4, productName: 'Inactive', quantity: 1, unitPrice: 10 },
++      { productId: 5, productName: 'Unpriced', quantity: 1, unitPrice: 10 },
++      { productId: 6, productName: 'Swiss', quantity: 1, unitPrice: 10 },
++      { productId: 7, productName: 'Unknown', quantity: 1, unitPrice: 10 },
++    ]
++    const lookups = new Map<number, ProductLookup>([
++      [1, found(product(1))],
++      [2, found(product(2, { name: 'Unnamed in the order' }))],
++      [3, { kind: 'missing' }],
++      [4, found(product(4, { active: false }))],
++      [5, found(product(5, { price: undefined }))],
++      [6, found(product(6, { price: { amount: 10, currency: 'CHF' } }))],
++      [7, { kind: 'unchecked' }],
++    ])
++    // Distinct products 1-7, plus one product-less line.
++    const expected = 7 + 1
++
++    const plan = planReorder(1, lines, 'EUR', lookups)
++
++    expect(Object.keys(plan.cart).length + plan.leftOut.length).toBe(expected)
++    expect(plan.cart).toEqual({ 1: 3, 2: 1 })
++    expect(plan.leftOut.map((l) => l.reason)).toEqual(['unchecked', 'missing', 'inactive', 'no-price', 'other-currency', 'unchecked'])
++  })
++
++  it('keeps the old order’s customer and line order', () => {
++    const lines = [30, 10, 20].map((productId) => ({ productId, productName: `P${productId}`, quantity: 1, unitPrice: 10 }))
++    const lookups = new Map([30, 10, 20].map((id) => [id, found(product(id))]))
++
++    const plan = planReorder(1, lines, 'EUR', lookups, 'customer-b')
++
++    expect(plan.customerId).toBe('customer-b')
++    expect(plan.products.map((p) => p.id)).toEqual([30, 10, 20])
++  })
++
++  it('has its own sentences for an order without lines and an old price', () => {
++    expect(noLinesText(15)).toBe('Order #15 has no products to order again.')
++    expect(oldPriceText({ productId: 1, productName: 'X', oldAmount: 18.9, newAmount: 19.9, currency: 'EUR' })).toBe('was €18.90')
++  })
++})
++
++describe('loadReorder: time limit and abort', () => {
++  beforeEach(() => {
++    resetApiMocks()
++    mockCatalog()
++    mockOrders({ content: [] })
++    vi.useFakeTimers()
++  })
++
++  afterEach(() => {
++    vi.useRealTimers()
++  })
++
++  it('makes a product whose lookup never answers "couldn\'t be checked" after the limit, and fills the rest', async () => {
++    const stuck = holdBack()
++    const lookUp = catalogGet.getMockImplementation()!
++    catalogGet.mockImplementation((path: string, init?: { params?: { path?: { id?: number } } }) =>
++      init?.params?.path?.id === 31 ? stuck.request() : lookUp(path, init),
++    )
++    let settled = false
++    const pending = loadReorder(9).then((r) => ((settled = true), r))
++
++    await vi.advanceTimersByTimeAsync(REORDER_TIMEOUT_MS - 1)
++    expect(settled).toBe(false)
++    await vi.advanceTimersByTimeAsync(1)
++    const result = await pending
++
++    expect(stuck.requests).toBe(1)
++    expect(result.ok && result.plan.cart).toEqual({ 2: 1 })
++    expect(result.ok && result.plan.leftOut.map(leftOutText)).toEqual(["Decaf beans 1kg: couldn't be checked"])
++  })
++
++  it('gives the fallback error when the old order never answers', async () => {
++    ordersGet.mockImplementation(holdBack().request)
++    const pending = loadReorder(9)
++
++    await vi.advanceTimersByTimeAsync(REORDER_TIMEOUT_MS)
++
++    expect(await pending).toEqual({ ok: false, error: 'Could not load order #9.' })
++  })
++
++  it('aborts the request’s signal at the limit', async () => {
++    ordersGet.mockImplementation(holdBack().request)
++    const pending = loadReorder(9)
++    const signal: AbortSignal = ordersGet.mock.calls[0][1].signal
++
++    expect(signal.aborted).toBe(false)
++    await vi.advanceTimersByTimeAsync(REORDER_TIMEOUT_MS)
++
++    expect(signal.aborted).toBe(true)
++    await pending
++  })
++
++  it('says it was aborted when the caller aborts, and makes no lookups after that', async () => {
++    const order = holdBack()
++    ordersGet.mockImplementation(order.request)
++    const controller = new AbortController()
++    const pending = loadReorder(9, controller.signal)
++
++    controller.abort()
++    const result = await pending
++    order.answer({ id: 9, currency: 'EUR', lines: [{ productId: 2, quantity: 1, unitPrice: 64 }] })
++    await vi.advanceTimersByTimeAsync(REORDER_TIMEOUT_MS)
++
++    expect(result).toEqual({ ok: false, aborted: true })
++    expect(catalogGet).not.toHaveBeenCalled()
++  })
++})
++
++describe('refused at placing', () => {
++  beforeEach(() => {
++    resetApiMocks()
++    mockCatalog()
++  })
++
++  it('reads the product ID from orders-service’s 422 only', () => {
++    expect(refusedProductId(422, { status: 422, detail: 'Product 31 is not available', productId: 31 })).toBe(31)
++    expect(refusedProductId(422, { status: 422, detail: 'Product 31 is not available' })).toBeNull()
++    expect(refusedProductId(400, { status: 400, detail: 'Bad', productId: 31 })).toBeNull()
++    expect(refusedProductId(422, undefined)).toBeNull()
++  })
++
++  it('says why, in the words of the check', async () => {
++    mockCatalog([...sampleCatalog.filter((p) => p.id !== 31), { ...sampleCatalog.find((p) => p.id === 31)!, active: false }])
++
++    expect(leftOutText(await whyRefused(31, undefined, 'EUR'))).toBe('Decaf beans 1kg: no longer sold')
++    expect(leftOutText(await whyRefused(99, 'Moka pot 3 cups', 'EUR'))).toBe('Moka pot 3 cups: no longer in the shop')
++    expect(leftOutText(await whyRefused(22, undefined, 'EUR'))).toBe('Swiss filter papers: now sold in CHF')
++  })
++
++  it('says it can’t be ordered at the moment when the catalog shows nothing wrong or doesn’t answer', async () => {
++    expect(leftOutText(await whyRefused(2, undefined, 'EUR'))).toBe("Hand grinder: can't be ordered at the moment")
++    catalogGet.mockRejectedValue(new TypeError('Failed to fetch'))
++    expect(leftOutText(await whyRefused(2, 'Hand grinder', 'EUR'))).toBe("Hand grinder: can't be ordered at the moment")
++  })
++
++  it('tells the customer it was taken out, and whether the rest can be placed', () => {
++    const line = { productId: 31, productName: 'Decaf beans 1kg', reason: 'inactive' as const }
++
++    expect(refusedAtPlacingText(line, true)).toBe('Decaf beans 1kg: no longer sold. It was taken out of the order. You can place the order again.')
++    expect(refusedAtPlacingText(line, false)).toBe('Decaf beans 1kg: no longer sold. It was taken out of the order.')
++  })
++})
 diff --git a/src/lib/reorder.ts b/src/lib/reorder.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9c3cc122f
+index 0000000000000000000000000000000000000000..59a29d68f11f857ec59c618aa46b04510b1565e7
 --- /dev/null
 +++ b/src/lib/reorder.ts
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,277 @@
 +import { catalogApi, errorMessage, ordersApi, type OrderLine, type Product } from '../api/client'
 +import { setQuantity, toOrderLines, type Cart } from './cart'
 +import { formatMoney } from './money'
++
++/**
++ * Time limit of each request of a re-order check (the old order and each
++ * product lookup): long enough for a slow but working service, short enough
++ * that a customer still waits.
++ */
++export const REORDER_TIMEOUT_MS = 10_000
 +
 +/** What catalog-service said about one product of the old order. */
 +export type ProductLookup =
@@ -202,12 +446,15 @@ index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9
 +/**
 + * Why a line of the old order is not taken over. The first four are the ways
 + * orders-service refuses a product (OrderService.createOrder); `unchecked`
-+ * means the product lookup itself failed.
++ * means the product lookup itself failed or timed out. `refused` is for a
++ * product orders-service refused at placing although catalog-service shows
++ * nothing wrong with it.
 + */
-+export type LeftOutReason = 'missing' | 'inactive' | 'no-price' | 'other-currency' | 'unchecked'
++export type LeftOutReason = 'missing' | 'inactive' | 'no-price' | 'other-currency' | 'unchecked' | 'refused'
 +
 +export type LeftOut = {
-+  productId: number
++  /** Null for an old line that came without a product ID. */
++  productId: number | null
 +  productName: string
 +  reason: LeftOutReason
 +  /** The currency the product is sold in today, for `other-currency`. */
@@ -224,10 +471,12 @@ index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9
 +
 +export type ReorderPlan = {
 +  orderId: number
++  /** The old order's customer; the new order is for them (SPK-0002 question 5). */
++  customerId: string | undefined
 +  /** The old order's currency; the new order must be in it too. */
 +  currency: string | undefined
 +  cart: Cart
-+  /** The orderable products, as catalog-service has them today. */
++  /** The orderable products, as catalog-service has them today, in the old order's line order. */
 +  products: Product[]
 +  leftOut: LeftOut[]
 +  priceChanges: PriceChange[]
@@ -235,69 +484,93 @@ index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9
 +
 +/**
 + * Route state the order form hands to the order list when it was opened for
-+ * an order of which nothing can be ordered. A one-time message: lost on a
-+ * reload, which loses nothing else.
++ * an order of which nothing can be ordered. A one-time message: the list
++ * drops it from its history entry once shown.
 + */
 +export type NothingOrderableState = { nothingOrderable: Pick<ReorderPlan, 'orderId' | 'leftOut'> }
 +
-+export type ReorderResult ={ ok: true; plan: ReorderPlan } | { ok: false; error: string }
++export type ReorderResult =
++  | { ok: true; plan: ReorderPlan }
++  | { ok: false; aborted?: false; error: string }
++  /** The caller aborted the check (the page was left); nothing is to be shown. */
++  | { ok: false; aborted: true }
++
++const ABORTED = { ok: false, aborted: true } as const
 +
 +const cents = (amount: number) => Math.round(amount * 100)
 +
++/** Old lines without a product ID can't be checked; they are named by this. */
++export const NO_PRODUCT_ID_NAME = 'Product without a number in the old order'
++
++/**
++ * Why orders-service would refuse this product today, or null when it
++ * wouldn't. Same order of checks as OrderService.createOrder.
++ */
++function refusalReason(lookup: ProductLookup, currency: string | undefined): Omit<LeftOut, 'productId' | 'productName'> | null {
++  if (lookup.kind !== 'found') return { reason: lookup.kind }
++  const { product } = lookup
++  if (!product.active) return { reason: 'inactive' }
++  if (!product.price) return { reason: 'no-price' }
++  // orders-service refuses an order whose lines are in different currencies.
++  if (currency && product.price.currency !== currency) return { reason: 'other-currency', currency: product.price.currency }
++  return null
++}
++
 +/**
 + * Sorts the old order's lines into what can be ordered today and what can't.
-+ * The cart is built with setQuantity, so quantities stay in 1..999 and a
-+ * product on two old lines gets one line with the quantities added up.
++ * Every line ends up in one of the two: an orderable product in the cart, any
++ * other line named in `leftOut` (once per product). The cart is built with
++ * setQuantity, so quantities stay in 1..999 and a product on two old lines
++ * gets one line with the quantities added up.
 + */
 +export function planReorder(
 +  orderId: number,
 +  lines: OrderLine[],
 +  orderCurrency: string | undefined,
 +  lookups: Map<number, ProductLookup>,
++  customerId?: string,
 +): ReorderPlan {
 +  let cart: Cart = {}
 +  const products = new Map<number, Product>()
-+  const leftOut = new Map<number, LeftOut>()
++  const leftOut = new Map<number | string, LeftOut>()
 +  const priceChanges = new Map<number, PriceChange>()
 +
-+  for (const line of lines) {
-+    if (line.productId == null) continue
-+    const productId = line.productId
-+    const productName = line.productName ?? `Product ${productId}`
-+    const lookup = lookups.get(productId) ?? { kind: 'unchecked' }
-+    const leaveOut = (reason: LeftOutReason, currency?: string) => {
-+      if (!leftOut.has(productId)) leftOut.set(productId, { productId, productName, reason, currency })
++  lines.forEach((line, index) => {
++    if (line.productId == null) {
++      // orders-service stores product_id as not null, so this only guards
++      // against a bad answer; it is named rather than dropped without a word.
++      leftOut.set(`line-${index}`, { productId: null, productName: line.productName ?? NO_PRODUCT_ID_NAME, reason: 'unchecked' })
++      return
 +    }
++    const productId = line.productId
++    const lookup = lookups.get(productId) ?? { kind: 'unchecked' }
++    const catalogName = lookup.kind === 'found' ? lookup.product.name : undefined
++    const productName = line.productName ?? catalogName ?? `Product ${productId}`
 +
-+    if (lookup.kind !== 'found') {
-+      leaveOut(lookup.kind)
-+      continue
++    const refusal = refusalReason(lookup, orderCurrency)
++    // (A lookup that isn't `found` always has a refusal; the second test narrows the type.)
++    if (refusal || lookup.kind !== 'found') {
++      if (refusal && !leftOut.has(productId)) leftOut.set(productId, { productId, productName, ...refusal })
++      return
 +    }
 +    const { product } = lookup
-+    if (!product.active) {
-+      leaveOut('inactive')
-+    } else if (!product.price) {
-+      leaveOut('no-price')
-+    } else if (orderCurrency && product.price.currency !== orderCurrency) {
-+      // orders-service refuses an order whose lines are in different currencies.
-+      leaveOut('other-currency', product.price.currency)
-+    } else {
-+      products.set(productId, product)
-+      cart = setQuantity(cart, productId, (cart[productId] ?? 0) + (line.quantity ?? 0))
-+      if (line.unitPrice != null && cents(line.unitPrice) !== cents(product.price.amount)) {
-+        priceChanges.set(productId, {
-+          productId,
-+          productName,
-+          oldAmount: line.unitPrice,
-+          newAmount: product.price.amount,
-+          currency: product.price.currency,
-+        })
-+      }
++    const price = product.price!
++    products.set(productId, product)
++    cart = setQuantity(cart, productId, (cart[productId] ?? 0) + (line.quantity ?? 0))
++    if (line.unitPrice != null && cents(line.unitPrice) !== cents(price.amount)) {
++      priceChanges.set(productId, {
++        productId,
++        productName,
++        oldAmount: line.unitPrice,
++        newAmount: price.amount,
++        currency: price.currency,
++      })
 +    }
-+  }
++  })
 +
 +  return {
 +    orderId,
++    customerId,
 +    currency: orderCurrency,
 +    cart,
 +    products: [...products.values()],
@@ -309,6 +582,9 @@ index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9
 +export function hasOrderableLines(plan: ReorderPlan): boolean {
 +  return toOrderLines(plan.cart).length > 0
 +}
++
++// All re-order text is kept here and in the two pages, for a later
++// localization mechanism (the web shop has none yet).
 +
 +export function leftOutText(line: LeftOut): string {
 +  switch (line.reason) {
@@ -322,6 +598,8 @@ index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9
 +      return `${line.productName}: now sold in ${line.currency ?? 'another currency'}`
 +    case 'unchecked':
 +      return `${line.productName}: couldn't be checked`
++    case 'refused':
++      return `${line.productName}: can't be ordered at the moment`
 +  }
 +}
 +
@@ -329,9 +607,48 @@ index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9
 +  return `${change.productName}: ${formatMoney(change.oldAmount, change.currency)} → ${formatMoney(change.newAmount, change.currency)}`
 +}
 +
-+async function lookUpProduct(id: number): Promise<ProductLookup> {
++/** The old price next to today's in the order form's price cell. */
++export function oldPriceText(change: PriceChange): string {
++  return `was ${formatMoney(change.oldAmount, change.currency)}`
++}
++
++export function noLinesText(orderId: number): string {
++  return `Order #${orderId} has no products to order again.`
++}
++
++/** The error under "Place order" when orders-service refused one product. */
++export function refusedAtPlacingText(line: LeftOut, restLeft: boolean): string {
++  const taken = `${leftOutText(line)}. It was taken out of the order.`
++  return restLeft ? `${taken} You can place the order again.` : taken
++}
++
++/**
++ * Runs one request with its own AbortController, aborted by the caller's
++ * signal or after REORDER_TIMEOUT_MS. The signal goes to fetch through
++ * openapi-fetch; the race also ends the wait when a request doesn't honour it.
++ */
++function withTimeLimit<T>(signal: AbortSignal | undefined, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
++  const controller = new AbortController()
++  const abort = () => controller.abort()
++  const timer = setTimeout(abort, REORDER_TIMEOUT_MS)
++  signal?.addEventListener('abort', abort)
++  if (signal?.aborted) abort()
++  const aborted = new Promise<never>((_, reject) => {
++    if (controller.signal.aborted) reject(new DOMException('Aborted', 'AbortError'))
++    controller.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
++  })
++  return Promise.race([request(controller.signal), aborted]).finally(() => {
++    clearTimeout(timer)
++    signal?.removeEventListener('abort', abort)
++  })
++}
++
++/** Looks one product up by ID, inactive ones too; a failure or a timeout is `unchecked`. */
++export async function lookUpProduct(id: number, signal?: AbortSignal): Promise<ProductLookup> {
 +  try {
-+    const { data, response } = await catalogApi.GET('/api/products/{id}', { params: { path: { id } } })
++    const { data, response } = await withTimeLimit(signal, (s) =>
++      catalogApi.GET('/api/products/{id}', { params: { path: { id } }, signal: s }),
++    )
 +    if (data) return { kind: 'found', product: data }
 +    return response.status === 404 ? { kind: 'missing' } : { kind: 'unchecked' }
 +  } catch {
@@ -340,43 +657,78 @@ index 0000000000000000000000000000000000000000..718515ca85708cf71b086d6a715b73e9
 +}
 +
 +/**
++ * The product orders-service refused, from its 422 problem details
++ * (ApiExceptionHandler: `detail` and `productId`), or null for any other error.
++ */
++export function refusedProductId(status: number, error: unknown): number | null {
++  if (status !== 422 || !error || typeof error !== 'object') return null
++  const productId = (error as Record<string, unknown>).productId
++  return typeof productId === 'number' ? productId : null
++}
++
++/**
++ * Says why orders-service refused a product at placing, in the words of the
++ * re-order check. `name` is used when catalog-service doesn't give one.
++ */
++export async function whyRefused(productId: number, name: string | undefined, currency: string | undefined): Promise<LeftOut> {
++  const lookup = await lookUpProduct(productId)
++  const productName = name ?? (lookup.kind === 'found' ? lookup.product.name : undefined) ?? `Product ${productId}`
++  const refusal = refusalReason(lookup, currency)
++  // A failed lookup, or one that shows nothing wrong: still refused, reason unknown.
++  if (!refusal || refusal.reason === 'unchecked') return { productId, productName, reason: 'refused' }
++  return { productId, productName, ...refusal }
++}
++
++/**
 + * Loads the old order and each of its products by ID (inactive ones too, which
 + * the product list leaves out), then plans the re-order. One request per
-+ * product, all at once; an order has at most 50 lines.
++ * product, all at once; an order has at most 50 lines. Each request has its
++ * own time limit; `signal` aborts them all, and the result says so.
 + */
-+export async function loadReorder(orderId: number): Promise<ReorderResult> {
++export async function loadReorder(orderId: number, signal?: AbortSignal): Promise<ReorderResult> {
 +  const fallback = `Could not load order #${orderId}.`
 +  try {
-+    const { data, error } = await ordersApi.GET('/api/v1/orders/{id}', { params: { path: { id: orderId } } })
++    const { data, error } = await withTimeLimit(signal, (s) =>
++      ordersApi.GET('/api/v1/orders/{id}', { params: { path: { id: orderId } }, signal: s }),
++    )
++    if (signal?.aborted) return ABORTED
 +    if (error || !data) return { ok: false, error: errorMessage(error, fallback) }
 +    const lines = data.lines ?? []
 +    const ids = [...new Set(lines.map((l) => l.productId).filter((id): id is number => id != null))]
-+    const lookups = new Map(await Promise.all(ids.map(async (id) => [id, await lookUpProduct(id)] as const)))
-+    return { ok: true, plan: planReorder(orderId, lines, data.currency, lookups) }
++    const lookups = new Map(await Promise.all(ids.map(async (id) => [id, await lookUpProduct(id, signal)] as const)))
++    if (signal?.aborted) return ABORTED
++    return { ok: true, plan: planReorder(orderId, lines, data.currency, lookups, data.customerId) }
 +  } catch {
++    if (signal?.aborted) return ABORTED
 +    return { ok: false, error: fallback }
 +  }
 +}
 diff --git a/src/pages/OrderFormPage.test.tsx b/src/pages/OrderFormPage.test.tsx
-index 51b1525669e1100c725d783a12b3b0218b7d5348..9c1bdf5b9074ee76c83adbb10d55909e349ed4ae 100644
+index 51b1525669e1100c725d783a12b3b0218b7d5348..8bdcbcec0b4b9ade63b528697fdc165cfae1385a 100644
 --- a/src/pages/OrderFormPage.test.tsx
 +++ b/src/pages/OrderFormPage.test.tsx
-@@ -1,9 +1,21 @@
+@@ -1,9 +1,26 @@
 -import { render, screen } from '@testing-library/react'
-+import { render, screen, waitFor, within } from '@testing-library/react'
++import { act, render, screen, waitFor, within } from '@testing-library/react'
  import userEvent from '@testing-library/user-event'
  import { MemoryRouter, Route, Routes } from 'react-router-dom'
- import { beforeEach, describe, expect, it, vi } from 'vitest'
+-import { beforeEach, describe, expect, it, vi } from 'vitest'
 -import { catalogGet, fail, ok, ordersPost, resetApiMocks, sampleProducts } from '../test/api-mock'
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { getCustomerId, setCustomerId } from '../lib/customer'
++import { REORDER_TIMEOUT_MS } from '../lib/reorder'
 +import {
 +  catalogGet,
 +  fail,
++  holdBack,
 +  mockCatalog,
 +  mockOrders,
 +  ok,
 +  ordersGet,
 +  ordersPost,
++  refuse,
 +  resetApiMocks,
++  sampleCatalog,
 +  sampleOrders,
 +  sampleProducts,
 +} from '../test/api-mock'
@@ -385,7 +737,7 @@ index 51b1525669e1100c725d783a12b3b0218b7d5348..9c1bdf5b9074ee76c83adbb10d55909e
  
  vi.mock('../api/client', async (orig) => ({
    ...(await orig<typeof import('../api/client')>()),
-@@ -79,3 +91,155 @@ describe('OrderFormPage', () => {
+@@ -79,3 +96,450 @@ describe('OrderFormPage', () => {
      expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
    })
  })
@@ -541,13 +893,309 @@ index 51b1525669e1100c725d783a12b3b0218b7d5348..9c1bdf5b9074ee76c83adbb10d55909e
 +    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Decaf beans 1kg: €18.90 → €19.90'))
 +  })
 +})
++
++describe('OrderFormPage: order again, safely', () => {
++  const listPage = { content: [], page: 0, size: 10, totalElements: 0, totalPages: 0 }
++
++  function renderAt(url: string) {
++    return render(
++      <MemoryRouter initialEntries={[url]}>
++        <Routes>
++          <Route path="/orders/new" element={<OrderFormPage />} />
++          <Route path="/orders" element={<OrderListPage />} />
++        </Routes>
++      </MemoryRouter>,
++    )
++  }
++
++  /** The order with `id` held back until the test answers it. */
++  function holdBackOrder(id: number) {
++    const held = holdBack()
++    const orders = ordersGet.getMockImplementation()!
++    ordersGet.mockImplementation((path: string, init?: { params?: { path?: { id?: number } } }) =>
++      path === '/api/v1/orders/{id}' && init?.params?.path?.id === id ? held.request() : orders(path, init),
++    )
++    return held
++  }
++
++  const productNames = () => screen.getAllByRole('row').slice(1).map((row) => row.querySelector('td')!.textContent)
++  const order = (id: number) => sampleOrders.find((o) => o.id === id)!
++
++  beforeEach(() => {
++    resetApiMocks()
++    localStorage.clear()
++    mockCatalog()
++    mockOrders(listPage)
++  })
++
++  describe('C-8: a product refused at placing', () => {
++    it('is named with its reason and taken out; the rest is kept and a second click sends it only', async () => {
++      ordersPost.mockReturnValueOnce(refuse(31)).mockReturnValueOnce(ok({ id: 50, status: 'PLACED' }))
++      renderAt('/orders/new?from=16')
++      expect(await screen.findByLabelText('Quantity of Decaf beans 1kg')).toHaveValue(1)
++      expect(screen.getByTestId('order-total')).toHaveTextContent('€57.70')
++      // Decaf beans stops being sold after the form was filled.
++      mockCatalog(sampleCatalog.map((p) => (p.id === 31 ? { ...p, active: false } : p)))
++
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++      expect(
++        await screen.findByText('Decaf beans 1kg: no longer sold. It was taken out of the order. You can place the order again.'),
++      ).toHaveClass('error')
++      expect(screen.queryByText('Product 31 is not available')).not.toBeInTheDocument()
++      expect(ordersPost).toHaveBeenCalledTimes(1)
++      expect(screen.queryByText('orders page')).not.toBeInTheDocument()
++      expect(screen.getByLabelText('Quantity of Decaf beans 1kg')).toHaveValue(0)
++      expect(screen.getByLabelText('Quantity of Espresso beans 1kg')).toHaveValue(2)
++      expect(screen.getByLabelText('Customer ID')).toHaveValue('web-customer')
++      // 57.70 − 19.90
++      expect(screen.getByTestId('order-total')).toHaveTextContent('Total: €37.80')
++
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++      expect(ordersPost).toHaveBeenLastCalledWith('/api/v1/orders', {
++        body: { customerId: 'web-customer', lines: [{ productId: 1, quantity: 2 }] },
++      })
++      expect(await screen.findByRole('heading', { name: 'Orders' })).toBeInTheDocument()
++    })
++
++    it('shows the error as on main for a 422 without productId and for any other error', async () => {
++      ordersPost
++        .mockReturnValueOnce(fail(422, { status: 422, detail: 'Product 31 is not available' }))
++        .mockReturnValueOnce(fail(500, { status: 500, detail: 'Internal error' }))
++      renderAt('/orders/new?from=16')
++      await screen.findByLabelText('Quantity of Decaf beans 1kg')
++      await waitFor(() => expect(screen.getByRole('button', { name: 'Place order' })).toBeEnabled())
++
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++      expect(await screen.findByText('Product 31 is not available')).toHaveClass('error')
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++      expect(await screen.findByText('Internal error')).toHaveClass('error')
++
++      expect(screen.getByLabelText('Quantity of Decaf beans 1kg')).toHaveValue(1)
++    })
++
++    it('names a product picked by hand on the plain form, and says when nothing is left', async () => {
++      ordersPost.mockReturnValue(refuse(2))
++      renderAt('/orders/new')
++      const grinder = await screen.findByLabelText('Quantity of Hand grinder')
++
++      await userEvent.type(grinder, '1')
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++      // The catalog shows nothing wrong with it, so no reason can be given.
++      expect(await screen.findByText("Hand grinder: can't be ordered at the moment. It was taken out of the order.")).toHaveClass('error')
++      expect(grinder).toHaveValue(0)
++      expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
++    })
++  })
++
++  describe('C-9: nothing is typed or placed while the check runs', () => {
++    it('marks the form busy and disables every input and "Place order" until the check ends', async () => {
++      const held = holdBackOrder(9)
++      renderAt('/orders/new?from=9')
++      const beans = await screen.findByLabelText('Quantity of Espresso beans 1kg')
++      const form = screen.getByRole('button', { name: 'Place order' }).closest('form')!
++
++      expect(form).toHaveAttribute('aria-busy', 'true')
++      expect(beans).toBeDisabled()
++      expect(screen.getByLabelText('Quantity of Hand grinder')).toBeDisabled()
++      expect(screen.getByLabelText('Customer ID')).toBeDisabled()
++      expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
++      await userEvent.type(beans, '5')
++      expect(beans).toHaveValue(0)
++
++      held.answer(order(9))
++
++      await waitFor(() => expect(form).not.toHaveAttribute('aria-busy'))
++      expect(screen.getByLabelText('Quantity of Hand grinder')).toBeEnabled()
++      expect(screen.getByLabelText('Quantity of Hand grinder')).toHaveValue(1)
++      expect(screen.getByLabelText('Quantity of Decaf beans 1kg')).toHaveValue(2)
++      expect(screen.getByRole('button', { name: 'Place order' })).toBeEnabled()
++    })
++
++    it('enables the inputs, empty, when the check fails', async () => {
++      renderAt('/orders/new?from=404')
++
++      expect(await screen.findByText('Order 404 not found')).toBeInTheDocument()
++      expect(screen.getByLabelText('Quantity of Espresso beans 1kg')).toBeEnabled()
++      expect(screen.getByLabelText('Quantity of Espresso beans 1kg')).toHaveValue(0)
++      expect(screen.getByLabelText('Customer ID')).toBeEnabled()
++    })
++
++    it('is never busy without ?from=', async () => {
++      renderAt('/orders/new')
++
++      const beans = await screen.findByLabelText('Quantity of Espresso beans 1kg')
++
++      expect(beans.closest('form')).not.toHaveAttribute('aria-busy')
++      expect(beans).toBeEnabled()
++    })
++  })
++
++  describe('C-10: a service that does not answer', () => {
++    beforeEach(() => {
++      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
++    })
++
++    afterEach(() => {
++      vi.useRealTimers()
++    })
++
++    const flush = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
++
++    it('makes a stuck product lookup "couldn\'t be checked" after the limit and fills the rest', async () => {
++      const stuck = holdBack()
++      const lookUp = catalogGet.getMockImplementation()!
++      catalogGet.mockImplementation((path: string, init?: { params?: { path?: { id?: number } } }) =>
++        init?.params?.path?.id === 31 ? stuck.request() : lookUp(path, init),
++      )
++      renderAt('/orders/new?from=9')
++      await flush()
++      const form = screen.getByRole('button', { name: 'Place order' }).closest('form')!
++
++      await flush(REORDER_TIMEOUT_MS - 1)
++      expect(form).toHaveAttribute('aria-busy', 'true')
++      await flush(1)
++
++      expect(form).not.toHaveAttribute('aria-busy')
++      expect(screen.getByRole('status')).toHaveTextContent("Decaf beans 1kg: couldn't be checked")
++      expect(screen.getByLabelText('Quantity of Hand grinder')).toHaveValue(1)
++      expect(screen.queryByLabelText('Quantity of Decaf beans 1kg')).not.toBeInTheDocument()
++    })
++
++    it('gives "Could not load order #N." when the old order does not answer, and ignores a late answer', async () => {
++      const held = holdBackOrder(9)
++      renderAt('/orders/new?from=9')
++      await flush(REORDER_TIMEOUT_MS)
++
++      expect(screen.getByText('Could not load order #9.')).toHaveClass('error')
++      expect(screen.getByLabelText('Quantity of Espresso beans 1kg')).toBeEnabled()
++      expect(screen.getByLabelText('Quantity of Espresso beans 1kg')).toHaveValue(0)
++
++      held.answer(order(9))
++      await flush(REORDER_TIMEOUT_MS)
++
++      expect(screen.getByRole('status')).toBeEmptyDOMElement()
++      expect(screen.queryByLabelText('Quantity of Decaf beans 1kg')).not.toBeInTheDocument()
++      expect(screen.getByLabelText('Quantity of Hand grinder')).toHaveValue(0)
++    })
++  })
++
++  describe('C-12: the new order is for the old order’s customer', () => {
++    beforeEach(() => setCustomerId('customer-a'))
++
++    it('fills, sends and remembers the old order’s customer, and the field can be changed', async () => {
++      ordersPost.mockReturnValue(ok({ id: 51, status: 'PLACED' }))
++      renderAt('/orders/new?from=14')
++      await screen.findByText('Filled in from order #14. Check it, then place the order.')
++      const field = screen.getByLabelText('Customer ID')
++
++      expect(field).toHaveValue('customer-b')
++      expect(field).toBeEnabled()
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++      expect(ordersPost).toHaveBeenCalledWith('/api/v1/orders', {
++        body: { customerId: 'customer-b', lines: [{ productId: 1, quantity: 1 }] },
++      })
++      expect(getCustomerId()).toBe('customer-b')
++    })
++
++    it('lets the customer change it', async () => {
++      ordersPost.mockReturnValue(ok({ id: 52, status: 'PLACED' }))
++      renderAt('/orders/new?from=14')
++      await screen.findByText('Filled in from order #14. Check it, then place the order.')
++
++      await userEvent.clear(screen.getByLabelText('Customer ID'))
++      await userEvent.type(screen.getByLabelText('Customer ID'), 'customer-c')
++      await userEvent.click(screen.getByRole('button', { name: 'Place order' }))
++
++      expect(ordersPost).toHaveBeenCalledWith('/api/v1/orders', {
++        body: { customerId: 'customer-c', lines: [{ productId: 1, quantity: 1 }] },
++      })
++    })
++
++    it('keeps the remembered customer without ?from=', async () => {
++      renderAt('/orders/new')
++      await screen.findByText('Hand grinder')
++
++      expect(screen.getByLabelText('Customer ID')).toHaveValue('customer-a')
++    })
++  })
++
++  describe('C-13: the filled form is easy to review', () => {
++    it('lists the re-ordered products first in the old order’s line order, then the rest by name', async () => {
++      renderAt('/orders/new?from=13')
++      await screen.findByText('Filled in from order #13. Check it, then place the order.')
++
++      expect(productNames()).toEqual(['Hand grinder', 'Cupping spoon', 'Decaf beans 1kg', 'Espresso beans 1kg'])
++    })
++
++    it('shows the old price next to today’s in the row of a changed price, and only there', async () => {
++      renderAt('/orders/new?from=13')
++      const decaf = (await screen.findByLabelText('Quantity of Decaf beans 1kg')).closest('tr')!
++      const spoon = screen.getByLabelText('Quantity of Cupping spoon').closest('tr')!
++
++      expect(within(decaf).getAllByRole('cell')[1]).toHaveTextContent(/^€19\.90, was €18\.90$/)
++      expect(within(spoon).getAllByRole('cell')[1]).toHaveTextContent(/^€7\.50$/)
++    })
++
++    it('has the warning look for a price change or a left-out product, the plain one otherwise', async () => {
++      const first = renderAt('/orders/new?from=13')
++      await screen.findByText('Filled in from order #13. Check it, then place the order.')
++      expect(screen.getByRole('status')).toHaveAttribute('class', 'notice notice-warning')
++      first.unmount()
++
++      const second = renderAt('/orders/new?from=7')
++      await screen.findByText('Filled in from order #7. Check it, then place the order.')
++      expect(screen.getByRole('status')).toHaveAttribute('class', 'notice notice-warning')
++      second.unmount()
++
++      renderAt('/orders/new?from=10')
++      await screen.findByText('Filled in from order #10. Check it, then place the order.')
++      expect(screen.getByRole('status')).toHaveAttribute('class', 'notice')
++    })
++  })
++
++  describe('C-14: the customer is taken to the notice', () => {
++    it('moves focus to the notice’s first line once the form is filled', async () => {
++      renderAt('/orders/new?from=9')
++
++      const first = await screen.findByText('Filled in from order #9. Check it, then place the order.')
++
++      expect(first).toHaveAttribute('tabindex', '-1')
++      expect(document.activeElement).toBe(first)
++    })
++
++    it('leaves focus alone on the plain form and on an error', async () => {
++      const plain = renderAt('/orders/new')
++      await screen.findByText('Hand grinder')
++      expect(document.activeElement).toBe(document.body)
++      plain.unmount()
++
++      renderAt('/orders/new?from=404')
++      await screen.findByText('Order 404 not found')
++      expect(document.activeElement).toBe(document.body)
++    })
++  })
++
++  describe('C-16: an order without lines', () => {
++    it('keeps the customer on the list with a sentence', async () => {
++      renderAt('/orders/new?from=15')
++
++      expect(await screen.findByRole('heading', { name: 'Orders' })).toBeInTheDocument()
++      expect(screen.getByRole('status')).toHaveTextContent('Order #15 has no products to order again.')
++    })
++  })
++})
 diff --git a/src/pages/OrderFormPage.tsx b/src/pages/OrderFormPage.tsx
-index ad713d41386434fd9fa556e6520258b12cd9ee36..28586a4a64569dfe419ef699e3faa90af79573c7 100644
+index ad713d41386434fd9fa556e6520258b12cd9ee36..1830c985acdccf9898d9a638e678e72365d5885e 100644
 --- a/src/pages/OrderFormPage.tsx
 +++ b/src/pages/OrderFormPage.tsx
-@@ -1,14 +1,27 @@
- import { useEffect, useMemo, useState, type FormEvent } from 'react'
+@@ -1,18 +1,40 @@
+-import { useEffect, useMemo, useState, type FormEvent } from 'react'
 -import { useNavigate } from 'react-router-dom'
++import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 +import { useNavigate, useSearchParams } from 'react-router-dom'
  import { catalogApi, errorMessage, ordersApi, type Product } from '../api/client'
  import { cartTotal, setQuantity, toOrderLines, type Cart } from '../lib/cart'
@@ -557,7 +1205,11 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..28586a4a64569dfe419ef699e3faa90a
 +  hasOrderableLines,
 +  leftOutText,
 +  loadReorder,
++  oldPriceText,
 +  priceChangeText,
++  refusedAtPlacingText,
++  refusedProductId,
++  whyRefused,
 +  type NothingOrderableState,
 +  type ReorderPlan,
 +} from '../lib/reorder'
@@ -571,42 +1223,61 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..28586a4a64569dfe419ef699e3faa90a
    const [loadError, setLoadError] = useState<string | null>(null)
 +  const [plan, setPlan] = useState<ReorderPlan | null>(null)
 +  const [reorderError, setReorderError] = useState<string | null>(null)
++  // The order the re-order check last finished for; until it is fromId, the
++  // check runs and the form takes no input, so nothing typed is overwritten.
++  const [checkedFrom, setCheckedFrom] = useState<number | null>(null)
    const [cart, setCart] = useState<Cart>({})
    const [customerId, setCustomer] = useState(getCustomerId)
    const [submitting, setSubmitting] = useState(false)
-@@ -28,15 +41,47 @@ export default function OrderFormPage() {
+   const [submitError, setSubmitError] = useState<string | null>(null)
++  const noticeRef = useRef<HTMLParagraphElement>(null)
++  const checking = fromId != null && checkedFrom !== fromId
+ 
+   useEffect(() => {
+     catalogApi
+@@ -28,28 +50,84 @@ export default function OrderFormPage() {
        .catch(() => setLoadError('Could not load products.'))
    }, [])
  
 +  // Checked again here, not passed from the order list, so a reload or a
-+  // typed URL gets a fresh check too.
++  // typed URL gets a fresh check too. Leaving the page aborts the check.
 +  useEffect(() => {
 +    if (fromId == null) return
-+    let cancelled = false
-+    loadReorder(fromId).then((result) => {
-+      if (cancelled) return
++    const controller = new AbortController()
++    loadReorder(fromId, controller.signal).then((result) => {
++      if (controller.signal.aborted) return
 +      if (!result.ok) {
++        if (result.aborted) return
 +        setReorderError(result.error)
 +      } else if (!hasOrderableLines(result.plan)) {
 +        const { orderId, leftOut } = result.plan
 +        navigate('/orders', { replace: true, state: { nothingOrderable: { orderId, leftOut } } satisfies NothingOrderableState })
++        return
 +      } else {
 +        setPlan(result.plan)
 +        setCart(result.plan.cart)
++        // The new order is for the old order's customer; the field stays editable.
++        if (result.plan.customerId) setCustomer(result.plan.customerId)
 +      }
++      setCheckedFrom(fromId)
 +    })
-+    return () => {
-+      cancelled = true
-+    }
++    return () => controller.abort()
 +  }, [fromId, navigate])
 +
-+  // The re-ordered products are looked up by ID, so they get a row even when
-+  // they are not among the first 100 of the product list.
++  // A live region already filled when the page opens is often not announced
++  // (SPK-0002 research 5), so the customer is taken to the notice instead.
++  useEffect(() => {
++    if (plan) noticeRef.current?.focus()
++  }, [plan])
++
++  // The re-ordered products come first, in the old order's line order, so the
++  // customer reviews them together; they are looked up by ID, so they get a
++  // row even when they are not among the first 100 of the product list. The
++  // other products follow in the list's order (by name), as without a re-order.
 +  const shown = useMemo(() => {
 +    if (!plan) return products
-+    const byId = new Map(products.map((p) => [p.id, p]))
-+    plan.products.forEach((p) => byId.set(p.id, p))
-+    return [...byId.values()].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
++    const reordered = new Set(plan.products.map((p) => p.id))
++    return [...plan.products, ...products.filter((p) => !reordered.has(p.id))]
 +  }, [products, plan])
 +
    const priceById = useMemo(() => {
@@ -622,26 +1293,69 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..28586a4a64569dfe419ef699e3faa90a
 -  const currency = products[0]?.price?.currency
 +  // A re-order must stay in the old order's currency; orders-service refuses mixed ones.
 +  const currency = plan?.currency ?? shown[0]?.price?.currency
++  const warn = plan != null && (plan.leftOut.length > 0 || plan.priceChanges.length > 0)
  
    async function onSubmit(event: FormEvent) {
      event.preventDefault()
-@@ -72,6 +117,36 @@ export default function OrderFormPage() {
+-    if (lines.length === 0 || !customerId.trim()) return
++    if (checking || lines.length === 0 || !customerId.trim()) return
+     setSubmitting(true)
+     setSubmitError(null)
+     setCustomerId(customerId.trim())
+     try {
+-      const { data, error } = await ordersApi.POST('/api/v1/orders', {
++      const placed = await ordersApi.POST('/api/v1/orders', {
+         body: { customerId: customerId.trim(), lines },
+       })
++      const { data, error } = placed
++      const status = placed.response.status
+       if (error || !data) {
+-        setSubmitError(errorMessage(error, 'Could not place the order.'))
++        // A product that became unorderable since the form was filled: named
++        // with its reason and taken out, so the rest can be placed.
++        const refusedId = refusedProductId(status, error)
++        if (refusedId == null) {
++          setSubmitError(errorMessage(error, 'Could not place the order.'))
++          return
++        }
++        const name = shown.find((p) => p.id === refusedId)?.name
++        const refused = await whyRefused(refusedId, name, currency)
++        const restLeft = lines.some((l) => l.productId !== refusedId)
++        setCart((c) => setQuantity(c, refusedId, 0))
++        setSubmitError(refusedAtPlacingText(refused, restLeft))
+         return
+       }
+       navigate(`/orders?placed=${data.id}`)
+@@ -63,15 +141,47 @@ export default function OrderFormPage() {
+   return (
+     <section>
+       <h1>New order</h1>
+-      <form onSubmit={onSubmit}>
++      <form onSubmit={onSubmit} aria-busy={checking || undefined}>
+         <div className="toolbar">
+           <label>
+             Customer ID
+-            <input value={customerId} onChange={(e) => setCustomer(e.target.value)} required maxLength={64} />
++            <input value={customerId} onChange={(e) => setCustomer(e.target.value)} required maxLength={64} disabled={checking} />
+           </label>
          </div>
  
          {loadError && <p className="error">{loadError}</p>}
 +        {reorderError && <p className="error">{reorderError}</p>}
 +
 +        {/* Always in the page, so screen readers announce what is put into it. */}
-+        <div role="status" className={plan ? 'notice' : undefined}>
++        <div role="status" className={plan ? (warn ? 'notice notice-warning' : 'notice') : undefined}>
 +          {plan && (
 +            <>
-+              <p>Filled in from order #{plan.orderId}. Check it, then place the order.</p>
++              <p ref={noticeRef} tabIndex={-1}>
++                Filled in from order #{plan.orderId}. Check it, then place the order.
++              </p>
 +              {plan.leftOut.length > 0 && (
 +                <>
 +                  <p>Left out, as they can't be ordered any more:</p>
 +                  <ul>
-+                    {plan.leftOut.map((l) => (
-+                      <li key={l.productId}>{leftOutText(l)}</li>
++                    {plan.leftOut.map((l, i) => (
++                      <li key={l.productId ?? `line-${i}`}>{leftOutText(l)}</li>
 +                    ))}
 +                  </ul>
 +                </>
@@ -662,32 +1376,78 @@ index ad713d41386434fd9fa556e6520258b12cd9ee36..28586a4a64569dfe419ef699e3faa90a
  
          <table>
            <thead>
-@@ -82,7 +157,7 @@ export default function OrderFormPage() {
+@@ -82,28 +192,35 @@ export default function OrderFormPage() {
              </tr>
            </thead>
            <tbody>
 -            {products.map((p) => (
-+            {shown.map((p) => (
-               <tr key={p.id}>
-                 <td>{p.name}</td>
-                 <td className="num">{formatMoney(p.price?.amount, p.price?.currency)}</td>
+-              <tr key={p.id}>
+-                <td>{p.name}</td>
+-                <td className="num">{formatMoney(p.price?.amount, p.price?.currency)}</td>
+-                <td className="num">
+-                  <input
+-                    type="number"
+-                    min={0}
+-                    max={999}
+-                    aria-label={`Quantity of ${p.name}`}
+-                    value={cart[p.id!] ?? 0}
+-                    onChange={(e) => setCart((c) => setQuantity(c, p.id!, Number(e.target.value)))}
+-                  />
+-                </td>
+-              </tr>
+-            ))}
++            {shown.map((p) => {
++              const change = plan?.priceChanges.find((c) => c.productId === p.id)
++              return (
++                <tr key={p.id}>
++                  <td>{p.name}</td>
++                  <td className="num">
++                    {formatMoney(p.price?.amount, p.price?.currency)}
++                    {change && `, ${oldPriceText(change)}`}
++                  </td>
++                  <td className="num">
++                    <input
++                      type="number"
++                      min={0}
++                      max={999}
++                      aria-label={`Quantity of ${p.name}`}
++                      value={cart[p.id!] ?? 0}
++                      disabled={checking}
++                      onChange={(e) => setCart((c) => setQuantity(c, p.id!, Number(e.target.value)))}
++                    />
++                  </td>
++                </tr>
++              )
++            })}
+           </tbody>
+         </table>
+ 
+         <div className="toolbar" style={{ marginTop: '1rem' }}>
+           <strong data-testid="order-total">Total: {formatMoney(total, currency)}</strong>
+-          <button type="submit" className="primary" disabled={submitting || lines.length === 0}>
++          <button type="submit" className="primary" disabled={checking || submitting || lines.length === 0}>
+             {submitting ? 'Placing…' : 'Place order'}
+           </button>
+         </div>
 diff --git a/src/pages/OrderListPage.test.tsx b/src/pages/OrderListPage.test.tsx
-index 1798452351c1a6788a55f87795c5d5fe10f783f2..b9abe537fba99101d3f99a3988b0b4af3f67c9d0 100644
+index 1798452351c1a6788a55f87795c5d5fe10f783f2..37b7c3b2eab44911011d49b0f771c50641dc5f2d 100644
 --- a/src/pages/OrderListPage.test.tsx
 +++ b/src/pages/OrderListPage.test.tsx
-@@ -1,8 +1,8 @@
+@@ -1,8 +1,9 @@
 -import { render, screen, within } from '@testing-library/react'
-+import { render, screen, waitFor, within } from '@testing-library/react'
++import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
  import userEvent from '@testing-library/user-event'
 -import { MemoryRouter } from 'react-router-dom'
-+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
- import { beforeEach, describe, expect, it, vi } from 'vitest'
+-import { beforeEach, describe, expect, it, vi } from 'vitest'
 -import { ok, ordersGet, ordersPost, resetApiMocks } from '../test/api-mock'
-+import { mockCatalog, mockOrders, ok, ordersGet, ordersPost, resetApiMocks, sampleOrders } from '../test/api-mock'
++import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
++import { REORDER_TIMEOUT_MS } from '../lib/reorder'
++import { holdBack, mockCatalog, mockOrders, ok, ordersGet, ordersPost, resetApiMocks, sampleOrders } from '../test/api-mock'
  import OrderListPage from './OrderListPage'
  
  vi.mock('../api/client', async (orig) => ({
-@@ -84,3 +84,142 @@ describe('OrderListPage', () => {
+@@ -84,3 +85,342 @@ describe('OrderListPage', () => {
      expect(await screen.findByText('Order #12 placed.')).toBeInTheDocument()
    })
  })
@@ -830,18 +1590,226 @@ index 1798452351c1a6788a55f87795c5d5fe10f783f2..b9abe537fba99101d3f99a3988b0b4af
 +    expect(await screen.findAllByTestId('order-row')).toHaveLength(4)
 +  })
 +})
++
++describe('OrderListPage: order again, safely', () => {
++  // Three rows: #10 can be ordered, nothing of #8 can, #15 has no lines.
++  const threeRows = {
++    content: [
++      { id: 15, customerId: 'web-customer', status: 'CANCELLED', totalAmount: 0, currency: 'EUR', itemCount: 0, createdAt: '2026-11-04T09:00:00Z' },
++      { id: 10, customerId: 'web-customer', status: 'PLACED', totalAmount: 22.5, currency: 'EUR', itemCount: 1, createdAt: '2026-11-03T09:00:00Z' },
++      { id: 8, customerId: 'web-customer', status: 'CANCELLED', totalAmount: 78, currency: 'EUR', itemCount: 3, createdAt: '2026-11-02T09:00:00Z' },
++    ],
++    page: 0,
++    size: 10,
++    totalElements: 3,
++    totalPages: 1,
++  }
++
++  function Probe() {
++    const location = useLocation()
++    const navigate = useNavigate()
++    return (
++      <>
++        <p data-testid="where">{location.pathname + location.search}</p>
++        <p data-testid="state">{JSON.stringify(location.state)}</p>
++        <button type="button" onClick={() => navigate('/products')}>
++          Leave
++        </button>
++        <button type="button" onClick={() => navigate(-1)}>
++          Back
++        </button>
++      </>
++    )
++  }
++
++  function renderList(entry: string | { pathname: string; state: unknown } = '/orders') {
++    return render(
++      <MemoryRouter initialEntries={[entry]}>
++        <Routes>
++          <Route path="/orders" element={<OrderListPage />} />
++          <Route path="/orders/new" element={<p>order form</p>} />
++          <Route path="/products" element={<p>products page</p>} />
++        </Routes>
++        <Probe />
++      </MemoryRouter>,
++    )
++  }
++
++  /** Order requests by ID, not the list's. */
++  const orderRequests = () => ordersGet.mock.calls.filter(([path]) => path === '/api/v1/orders/{id}')
++
++  function holdBackOrders() {
++    const held = holdBack()
++    const orders = ordersGet.getMockImplementation()!
++    ordersGet.mockImplementation((path: string, init: unknown) => (path === '/api/v1/orders/{id}' ? held.request() : orders(path, init)))
++    return held
++  }
++
++  async function orderAgainOn(id: number) {
++    const rows = await screen.findAllByTestId('order-row')
++    return within(rows.find((r) => within(r).queryByText(String(id), { selector: 'td' }))!).getByRole('button', { name: 'Order again' })
++  }
++
++  beforeEach(() => {
++    resetApiMocks()
++    localStorage.clear()
++    mockCatalog()
++    mockOrders(threeRows)
++  })
++
++  describe('C-11: one check at a time, and none after leaving', () => {
++    it('disables every row’s "Order again" while one check runs', async () => {
++      const held = holdBackOrders()
++      renderList()
++      const button8 = await orderAgainOn(8)
++
++      await userEvent.click(button8)
++
++      const buttons = screen.getAllByRole('button', { name: 'Order again' })
++      expect(buttons).toHaveLength(3)
++      buttons.forEach((b) => expect(b).toBeDisabled())
++      fireEvent.click(await orderAgainOn(10))
++      expect(held.requests).toBe(1)
++
++      held.answer(sampleOrders.find((o) => o.id === 8))
++
++      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Nothing of order #8'))
++      screen.getAllByRole('button', { name: 'Order again' }).forEach((b) => expect(b).toBeEnabled())
++    })
++
++    it('aborts the check when the customer leaves, and does nothing when it would have answered', async () => {
++      const held = holdBackOrders()
++      renderList()
++
++      await userEvent.click(await orderAgainOn(10))
++      const signal: AbortSignal = orderRequests()[0][1].signal
++      await userEvent.click(screen.getByRole('button', { name: 'Leave' }))
++
++      expect(signal.aborted).toBe(true)
++      held.answer(sampleOrders.find((o) => o.id === 10))
++      await new Promise((resolve) => setTimeout(resolve, 20))
++
++      expect(screen.getByTestId('where')).toHaveTextContent('/products')
++      expect(screen.getByText('products page')).toBeInTheDocument()
++    })
++  })
++
++  describe('C-10: an old order that does not answer', () => {
++    beforeEach(() => {
++      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
++    })
++
++    afterEach(() => {
++      vi.useRealTimers()
++    })
++
++    const flush = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms))
++
++    it('says "Checking order #N…" until the limit, then "Could not load order #N." with the button enabled again', async () => {
++      const held = holdBackOrders()
++      renderList()
++      await flush()
++      // Rows queried directly: findBy… polls with the timers frozen here.
++      const row = screen.getAllByTestId('order-row').find((r) => within(r).queryByText('8', { selector: 'td' }))!
++      const button = within(row).getByRole('button', { name: 'Order again' })
++
++      fireEvent.click(button)
++      await flush(REORDER_TIMEOUT_MS - 1)
++      expect(screen.getByRole('status')).toHaveTextContent('Checking order #8…')
++      expect(button).toBeDisabled()
++      await flush(1)
++
++      expect(screen.getByText('Could not load order #8.')).toHaveClass('error')
++      expect(screen.getByRole('status')).toBeEmptyDOMElement()
++      expect(button).toBeEnabled()
++
++      held.answer(sampleOrders.find((o) => o.id === 8))
++      await flush(REORDER_TIMEOUT_MS)
++      expect(screen.getByRole('status')).toBeEmptyDOMElement()
++    })
++  })
++
++  describe('C-14: the customer is taken to the notice', () => {
++    it('moves focus to the first line when nothing can be ordered', async () => {
++      renderList()
++
++      await userEvent.click(await orderAgainOn(8))
++
++      const first = await screen.findByText('Nothing of order #8 can be ordered any more:')
++      expect(first).toHaveAttribute('tabindex', '-1')
++      expect(document.activeElement).toBe(first)
++    })
++
++    it('leaves focus on the button on an error', async () => {
++      mockOrders(threeRows, [])
++      renderList()
++      const button = await orderAgainOn(8)
++
++      await userEvent.click(button)
++
++      expect(await screen.findByText('Order 8 not found')).toHaveClass('error')
++      expect(document.activeElement).toBe(button)
++    })
++  })
++
++  describe('C-15: the handed-over notice is shown once', () => {
++    const handedOver = {
++      pathname: '/orders',
++      state: { nothingOrderable: { orderId: 8, leftOut: [{ productId: 20, productName: 'Milk jug 600ml', reason: 'inactive' }] } },
++    }
++
++    it('shows it, focuses it, and drops it from its history entry', async () => {
++      renderList(handedOver)
++
++      expect(screen.getByRole('status')).toHaveTextContent('Nothing of order #8 can be ordered any more:Milk jug 600ml: no longer sold')
++      expect(document.activeElement).toBe(screen.getByText('Nothing of order #8 can be ordered any more:'))
++      await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('null'))
++      expect(screen.getByTestId('where')).toHaveTextContent(/^\/orders$/)
++    })
++
++    it('is not shown again when the customer comes back to that entry', async () => {
++      renderList(handedOver)
++      await waitFor(() => expect(screen.getByTestId('state')).toHaveTextContent('null'))
++
++      await userEvent.click(screen.getByRole('button', { name: 'Leave' }))
++      await userEvent.click(screen.getByRole('button', { name: 'Back' }))
++
++      expect(await screen.findAllByTestId('order-row')).toHaveLength(3)
++      expect(screen.getByRole('status')).toBeEmptyDOMElement()
++    })
++  })
++
++  describe('C-16: an order without lines', () => {
++    it('keeps the customer on the list with a sentence', async () => {
++      renderList()
++
++      await userEvent.click(await orderAgainOn(15))
++
++      expect(await screen.findByText('Order #15 has no products to order again.')).toBe(document.activeElement)
++      expect(screen.getByTestId('where')).toHaveTextContent(/^\/orders$/)
++    })
++  })
++})
 diff --git a/src/pages/OrderListPage.tsx b/src/pages/OrderListPage.tsx
-index 2a7f7398c133354ad97f205573f8ce2746fde0f1..a5def92ad176f08733c400388b4b53d1a30f95b5 100644
+index 2a7f7398c133354ad97f205573f8ce2746fde0f1..dbfbe02d01b60eda1d015083f4faed6014f9b770 100644
 --- a/src/pages/OrderListPage.tsx
 +++ b/src/pages/OrderListPage.tsx
-@@ -1,15 +1,26 @@
- import { useCallback, useEffect, useState } from 'react'
+@@ -1,15 +1,33 @@
+-import { useCallback, useEffect, useState } from 'react'
 -import { useSearchParams } from 'react-router-dom'
++import { useCallback, useEffect, useRef, useState } from 'react'
 +import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
  import { errorMessage, ordersApi, type OrderPage, type OrderStatus, type OrderSummary } from '../api/client'
  import { getCustomerId } from '../lib/customer'
  import { formatMoney } from '../lib/money'
-+import { hasOrderableLines, leftOutText, loadReorder, type LeftOut, type NothingOrderableState } from '../lib/reorder'
++import {
++  hasOrderableLines,
++  leftOutText,
++  loadReorder,
++  noLinesText,
++  type LeftOut,
++  type NothingOrderableState,
++} from '../lib/reorder'
  
  const PAGE_SIZE = 10
  const STATUSES: OrderStatus[] = ['PLACED', 'SHIPPED', 'CANCELLED']
@@ -862,18 +1830,44 @@ index 2a7f7398c133354ad97f205573f8ce2746fde0f1..a5def92ad176f08733c400388b4b53d1
    const [customerId, setCustomerId] = useState(getCustomerId)
    const [status, setStatus] = useState<OrderStatus | ''>('')
    const [page, setPage] = useState(0)
-@@ -59,6 +70,25 @@ export default function OrderListPage() {
+@@ -59,6 +77,51 @@ export default function OrderListPage() {
      setReloadKey((k) => k + 1)
    }, [])
  
++  // A handed-over notice is shown once: dropped from this history entry, so
++  // back/forward or a reload to it doesn't show it again.
++  const handedOver = useRef(reorderNotice != null)
++  useEffect(() => {
++    if (!handedOver.current) return
++    handedOver.current = false
++    navigate(location.pathname + location.search, { replace: true, state: null })
++  }, [navigate, location.pathname, location.search])
++
++  // Leaving the page aborts a running check; nothing happens after that.
++  const checkRef = useRef<AbortController | null>(null)
++  useEffect(() => () => checkRef.current?.abort(), [])
++
++  // A live region already filled when the page opens is often not announced
++  // (SPK-0002 research 5), so the customer is taken to the notice instead.
++  const noticeRef = useRef<HTMLParagraphElement>(null)
++  useEffect(() => {
++    if (reorderNotice?.kind === 'nothing') noticeRef.current?.focus()
++  }, [reorderNotice])
++
 +  // Checked here first, so the customer stays on the list when nothing of the
-+  // order can be ordered; the form checks again on opening.
++  // order can be ordered; the form checks again on opening. One check at a time.
 +  const orderAgain = useCallback(
 +    async (order: OrderSummary) => {
++      if (checkRef.current) return
 +      const orderId = order.id!
++      const controller = new AbortController()
++      checkRef.current = controller
 +      setReorderNotice({ kind: 'checking', orderId })
-+      const result = await loadReorder(orderId)
++      const result = await loadReorder(orderId, controller.signal)
++      if (controller.signal.aborted) return
++      checkRef.current = null
 +      if (!result.ok) {
++        if (result.aborted) return
 +        setReorderNotice(null)
 +        setError(result.error)
 +      } else if (hasOrderableLines(result.plan)) {
@@ -888,28 +1882,35 @@ index 2a7f7398c133354ad97f205573f8ce2746fde0f1..a5def92ad176f08733c400388b4b53d1
    const orders = result?.content ?? []
    const totalPages = result?.totalPages ?? 0
  
-@@ -66,6 +96,20 @@ export default function OrderListPage() {
+@@ -66,6 +129,27 @@ export default function OrderListPage() {
      <section>
        <h1>Orders</h1>
        {placedId && <p className="notice">Order #{placedId} placed.</p>}
 +      {/* Always in the page, so screen readers announce what is put into it. */}
 +      <div role="status" className={reorderNotice ? 'notice' : undefined}>
 +        {reorderNotice?.kind === 'checking' && <p>Checking order #{reorderNotice.orderId}…</p>}
-+        {reorderNotice?.kind === 'nothing' && (
-+          <>
-+            <p>Nothing of order #{reorderNotice.orderId} can be ordered any more:</p>
-+            <ul>
-+              {reorderNotice.leftOut.map((l) => (
-+                <li key={l.productId}>{leftOutText(l)}</li>
-+              ))}
-+            </ul>
-+          </>
-+        )}
++        {reorderNotice?.kind === 'nothing' &&
++          (reorderNotice.leftOut.length === 0 ? (
++            <p ref={noticeRef} tabIndex={-1}>
++              {noLinesText(reorderNotice.orderId)}
++            </p>
++          ) : (
++            <>
++              <p ref={noticeRef} tabIndex={-1}>
++                Nothing of order #{reorderNotice.orderId} can be ordered any more:
++              </p>
++              <ul>
++                {reorderNotice.leftOut.map((l, i) => (
++                  <li key={l.productId ?? `line-${i}`}>{leftOutText(l)}</li>
++                ))}
++              </ul>
++            </>
++          ))}
 +      </div>
  
        <div className="toolbar">
          <label>
-@@ -126,7 +170,14 @@ export default function OrderListPage() {
+@@ -126,7 +210,14 @@ export default function OrderListPage() {
                      <button type="button" onClick={() => cancelOrder(o)}>
                        Cancel
                      </button>
@@ -917,7 +1918,7 @@ index 2a7f7398c133354ad97f205573f8ce2746fde0f1..a5def92ad176f08733c400388b4b53d1
 +                  )}{' '}
 +                  <button
 +                    type="button"
-+                    disabled={reorderNotice?.kind === 'checking' && reorderNotice.orderId === o.id}
++                    disabled={reorderNotice?.kind === 'checking'}
 +                    onClick={() => orderAgain(o)}
 +                  >
 +                    Order again
@@ -926,7 +1927,7 @@ index 2a7f7398c133354ad97f205573f8ce2746fde0f1..a5def92ad176f08733c400388b4b53d1
                </tr>
              ))}
 diff --git a/src/test/api-mock.ts b/src/test/api-mock.ts
-index 5831095ee7a1a083953e753fcfff1a33b5e3ba88..1f70095bb1433ddfb8856a9d71184bbddfcb1937 100644
+index 5831095ee7a1a083953e753fcfff1a33b5e3ba88..ea5404937929ffbf737e4675af310a0d96e5ffca 100644
 --- a/src/test/api-mock.ts
 +++ b/src/test/api-mock.ts
 @@ -1,5 +1,5 @@
@@ -936,7 +1937,46 @@ index 5831095ee7a1a083953e753fcfff1a33b5e3ba88..1f70095bb1433ddfb8856a9d71184bbd
  
  // Use together with this in the test file (vi.mock calls are hoisted, so they
  // can't live in a helper):
-@@ -27,3 +27,88 @@ export const sampleProducts = [
+@@ -18,6 +18,38 @@ export function fail(status: number, error: unknown) {
+   return Promise.resolve({ data: undefined, error, response: new Response(null, { status }) })
+ }
+ 
++/**
++ * orders-service's 422 for a product it refuses at placing, as Spring writes
++ * the ProblemDetail of ApiExceptionHandler.handleProductUnavailable.
++ */
++export function refuse(productId: number, why = 'is not available') {
++  return fail(422, {
++    type: 'about:blank',
++    title: 'Unprocessable Entity',
++    status: 422,
++    detail: `Product ${productId} ${why}`,
++    instance: '/api/v1/orders',
++    productId,
++  })
++}
++
++/**
++ * An answer held back until the test gives it (or never), for slow and
++ * stuck services. `requests` counts how often it was asked for.
++ */
++export function holdBack() {
++  let give: (value: unknown) => void = () => {}
++  const held = {
++    requests: 0,
++    answer: (data: unknown) => give({ data, error: undefined, response: new Response(null, { status: 200 }) }),
++    request: () => {
++      held.requests++
++      return new Promise((resolve) => (give = resolve))
++    },
++  }
++  return held
++}
++
+ export function resetApiMocks() {
+   vi.resetAllMocks()
+ }
+@@ -27,3 +59,121 @@ export const sampleProducts = [
    { id: 2, sku: 'GR-100', name: 'Hand grinder', active: true, categoryId: 2, price: { amount: 64, currency: 'EUR' } },
    { id: 3, sku: 'SAMPLE-1', name: 'Free sample', active: true, categoryId: 1, price: undefined },
  ]
@@ -998,6 +2038,39 @@ index 5831095ee7a1a083953e753fcfff1a33b5e3ba88..1f70095bb1433ddfb8856a9d71184bbd
 +    status: 'PLACED',
 +    currency: 'EUR',
 +    lines: [line(30, 'Cupping spoon', 3, 7.5)],
++  },
++  {
++    // C-13: three orderable products in the order H, C, D by name (last,
++    // first, middle); Decaf beans went from 18.90 to 19.90.
++    id: 13,
++    customerId: 'web-customer',
++    status: 'SHIPPED',
++    currency: 'EUR',
++    lines: [line(2, 'Hand grinder', 1, 64), line(30, 'Cupping spoon', 2, 7.5), line(31, 'Decaf beans 1kg', 1, 18.9)],
++  },
++  {
++    // C-12: another customer's order than the one the browser remembers.
++    id: 14,
++    customerId: 'customer-b',
++    status: 'SHIPPED',
++    currency: 'EUR',
++    lines: [line(1, 'Espresso beans 1kg', 1, 18.9)],
++  },
++  {
++    // C-16: an order without lines.
++    id: 15,
++    customerId: 'web-customer',
++    status: 'CANCELLED',
++    currency: 'EUR',
++    lines: [],
++  },
++  {
++    // C-8: two orderable products; Decaf beans is refused at placing.
++    id: 16,
++    customerId: 'web-customer',
++    status: 'SHIPPED',
++    currency: 'EUR',
++    lines: [line(1, 'Espresso beans 1kg', 2, 18.9), line(31, 'Decaf beans 1kg', 1, 19.9)],
 +  },
 +]
 +

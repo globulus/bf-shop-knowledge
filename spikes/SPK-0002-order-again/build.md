@@ -1,104 +1,126 @@
-# SPK-0002 "Order again": build report
+# SPK-0002 "Order again", go 2: build report
 
-Run `RUN-20261214T115933Z-spike-builder`, effort `poc`, tied to `web`,
-branch `spike/SPK-0002` (commits `579f03b`, `7e21d48`, `d9707b1` on top of `38105a3`).
+Runs: RUN-20261214T122003Z-spike-builder (stopped by a usage limit after the
+code was written), resumed as RUN-20261214T151220Z-spike-builder.
+Web branch `spike/SPK-0002`, effort `feature`, tied.
 
-## Asked
+## What I was asked
 
-Build the plan's prototype in the web repo: `src/lib/reorder.ts`, "Order again"
-on the order list, the order form filled from `?from=<id>`, and Vitest tests
-proving claims C-1 to C-7 with the APIs mocked.
-
-## Answer to the spike's question
-
-**Yes, with the APIs as they are.** All seven claims hold in the tests. The web
-can tell before placing which products orders-service would refuse
-(`GET /api/products/{id}` per line, which also answers for inactive products),
-leave them out with their reason, show changed prices, show products outside
-the form's first 100, and send only orderable lines. No API change, no new
+Build go 2 of the plan on top of the go-1 prototype: claims C-8 to C-17 (the
+race at placing, input during the check, time limits, one check at a time and
+abort on leaving, the old order's customer, an easier review, focus to the
+notice, a notice shown once, every old line accounted for, nothing changed for
+the plain pages), with C-1 to C-7 still holding. No API change, no new
 dependency.
 
-| Claim | Holds? | Evidence (Globuli copies it to `evidence/build/`) |
-|---|---|---|
-| C-1 refused products left out, rest goes through | yes (tests) | `evidence/build/C-1-refused-products-left-out.md` |
-| C-2 nothing orderable: stay on list, say why | yes (tests) | `evidence/build/C-2-nothing-orderable-stays-on-list.md` |
-| C-3 changed price shown, total at today's price | yes (tests) | `evidence/build/C-3-price-change-shown.md` |
-| C-4 product outside the form's list | yes (tests) | `evidence/build/C-4-product-outside-form-list.md` |
-| C-5 button on every row; URL survives reload | yes (tests) | `evidence/build/C-5-every-row-and-reload.md` |
-| C-6 failing check handled | yes (tests) | `evidence/build/C-6-check-fails-gracefully.md` |
-| C-7 notices in `role="status"` present before text | yes, markup only | `evidence/build/C-7-status-regions.md` |
+## Answer to the plan's question
 
-"Holds" means: seen passing in `npm test` against mocked APIs and made-up data,
-as the plan sets out. I also broke the currency rule on purpose once and saw the
-C-1 test fail, then restored it (never committed).
+**Yes**, as far as mocked tests can show it. Every case of C-8 to C-16 ends in a
+state the customer can act on, with the APIs as they are:
 
-## How to run it
+- orders-service's 422 names the refused product (`productId`,
+  `ApiExceptionHandler.java:28`), so the web can tell which one it was, look it
+  up again for the reason, and take it out (C-8).
+- A stuck request can be stopped from the web: openapi-fetch passes `signal`
+  to `fetch`, and a race ends the wait regardless (C-10, C-11).
 
-From the web repo root, on `spike/SPK-0002`:
+Go 1's option 4 (a re-order endpoint) isn't needed for any of these.
+
+## What I did
+
+Commits on `spike/SPK-0002` (after go 1's `d9707b1`):
+
+| Commit | What it shows |
+|---|---|
+| `3243e78` feat(reorder): time limit, abort and refusal reasons for the check | `src/lib/reorder.ts`: `REORDER_TIMEOUT_MS`, `withTimeLimit`, the caller's signal, an `aborted` result, named product-less lines, the old order's customer and line order, `lookUpProduct` exported, `refusedProductId`, `whyRefused`, the new texts. `src/test/api-mock.ts`: orders 13 to 16, `refuse()`, `holdBack()`. |
+| `cf4f361` feat(order-again): safe review and placing of a re-order | `OrderFormPage.tsx`, `OrderListPage.tsx`, `.notice-warning` in `index.css`. |
+| `7f027f7` test(order-again): a test per go-2 claim, and an E2E main path | New `describe` blocks in the three test files; `e2e/reorder.spec.ts`. |
+
+Checks, run last on `7f027f7`:
+
+- `npm test`: 6 files, **84 passed** (46 before go 2, 38 new).
+- `npm run lint`: clean.
+- `npm run build`: clean (also type-checks `e2e/reorder.spec.ts`).
+
+Each claim's tests are listed in its evidence file, in **`evidence/build/`**:
+`C-1-to-C-7-go1-still-hold.md`, `C-8-refused-at-placing.md`,
+`C-9-no-input-during-check.md`, `C-10-time-limit.md`,
+`C-11-one-check-at-a-time.md`, `C-12-old-orders-customer.md`,
+`C-13-easy-review.md`, `C-14-focus-to-notice.md`, `C-15-notice-once.md`,
+`C-16-every-line-accounted.md`, `C-17-nothing-changes.md`, and
+`C-all-vitest-results.json` (the full Vitest run).
+
+**Rules broken on purpose.** Five rules were broken at once, the suite was run,
+then all five were restored (`git diff` afterwards showed no source change):
+the quantity inputs' `disabled` (C-9), the timer's abort (C-10), the list's
+unmount abort (C-11), the history-state replace (C-15), and taking out the
+refused product (C-8). 12 tests failed. Seen failing per rule: C-8 (2), C-9 (1),
+C-10 (the 3 `loadReorder` tests and the form's stuck-lookup test), C-11 (the
+leaving test, both on the signal and, with that assertion taken out, on the
+location: it went to `/orders/new?from=10`, go 1's bug), and C-15 (2).
+
+## build.md content for Globuli
+
+- **Claim → tests**: in each `C-*.md` evidence file.
+- **Go-1 tests changed on purpose**: one. In `reorder.test.ts` › loadReorder ›
+  "loads the order and each product by ID, then plans", the calls now also
+  expect `signal: expect.any(AbortSignal)` (C-10). Go-1 details changed that no
+  go-1 test checked (row order, notice class, focus, all buttons disabled,
+  `LeftOut.productId` nullable) are listed in `C-1-to-C-7-go1-still-hold.md`.
+- **Requests on the usual path**, for an order with n distinct products: on
+  the list, 1 order + n lookups; on the form, the same again (plus the form's
+  usual product list). That is 2 + 2n, so 12 for 5 products. Counted from the
+  code and from two tests (ordersGet 1× and catalogGet 5× in `loadReorder`;
+  ordersGet 2× on the list).
+
+## How to run it (tied: the web repo)
+
+From the web worktree's root, Node ≥ 22.12:
 
 ```
 npm ci
-npm test            # 6 files, 46 tests, all pass (21 existing + 25 new)
-npm run lint        # clean
-npm run build       # tsc -b && vite build, clean
+npm test
+npm run lint
+npm run build
 ```
 
-One file or test: `npm test -- src/pages/OrderFormPage.test.tsx -t "fills only the orderable product"`.
-To click through it in a browser you need the dev-env stack with seeded orders
-(`npm run dev`, port 5173, with orders-service and catalog-service behind the
-Vite proxy). I did not do that; the plan has the stack not running.
-
-## What was built
-
-- `src/lib/reorder.ts`: `planReorder` (pure), `hasOrderableLines`,
-  `leftOutText`, `priceChangeText`, `loadReorder` (the one place calling both
-  APIs; product lookups in parallel; only a 404 means "missing", any other
-  failure is "couldn't be checked"), and the `NothingOrderableState` route-state
-  type. Prices are compared in whole cents. Duplicate lines are summed via
-  `setQuantity`; a product left out is named once.
-- `src/pages/OrderListPage.tsx`: "Order again" in every row's last cell after
-  "Cancel"; runs `loadReorder`, disables that row's button and says
-  "Checking order #N…" while it runs; navigates to `/orders/new?from=<id>` or
-  shows "Nothing of order #N can be ordered any more:" with one line per product;
-  load errors go to the existing `<p className="error">`. Reads the form's
-  hand-over from route state.
-- `src/pages/OrderFormPage.tsx`: reads `from`; runs `loadReorder` in an effect
-  with the `cancelled` guard; merges the plan's products into the list by ID,
-  sorted by name; starts the cart from the plan; currency from the old order;
-  always-present status region with "Filled in from order #N…", the left-out
-  list and the price changes; with nothing orderable navigates to `/orders`
-  (`replace`, route state); with a load error shows it above an empty form.
-- `src/api/client.ts`: type alias `OrderLine` (allowed by the plan).
-- `src/test/api-mock.ts`: `sampleCatalog`, `sampleOrders`, `mockCatalog`,
-  `mockOrders`. `sampleProducts` unchanged.
-- Tests: `src/lib/reorder.test.ts` (new, 10), 7 new in
-  `OrderListPage.test.tsx`, 8 new in `OrderFormPage.test.tsx`, each in its own
-  `describe` block. Existing tests are untouched (only import lines were extended).
+No running service is needed for any of these. The E2E test needs the dev-env
+stack, seeded (`E2E_BASE_URL=http://localhost:7080 npx playwright test e2e/reorder.spec.ts`,
+after `npx playwright install chromium`). I didn't run it.
 
 ## Decisions
 
-- `NothingOrderableState` lives in `src/lib/reorder.ts`, not the form page, so
-  page files keep a single (default) export and both pages share the type.
-- The form's status region stays empty while it checks (no "Checking…" there),
-  so C-7's "empty before the check has finished" holds literally for the form;
-  the list does say "Checking order #N…" as the plan asks.
-- The region gets the `notice` class only when it has content, so no empty
-  green box shows; `index.css` was not changed (not in the plan).
-- A product lookup that fails with a non-404 status is "couldn't be checked",
-  not "no longer in the shop": a 500 is not evidence the product is gone.
+- **Customer ID disabled while the check runs** too, not only the quantities
+  and "Place order". The fill sets it to the old order's customer (C-12), so
+  what was typed during the check would otherwise be overwritten (C-9's "holds").
+- **A new reason `refused`** ("…: can't be ordered at the moment") for a product
+  refused at placing that the catalog shows as fine, or doesn't answer for.
+  "couldn't be checked" would be wrong there.
+- **The race in `withTimeLimit`**: the signal goes to `fetch`, and the wait
+  also ends when a request ignores it. `setTimeout` instead of
+  `AbortSignal.timeout`, so the fake timers drive it.
+- **`planReorder` keeps its positional arguments** and gets `customerId` as an
+  optional 5th, so go 1's unit tests didn't have to change.
+- **Rows after the re-ordered ones** stay in the product list's own order
+  (catalog-service sorts by name). That is what `main` does; go 1 re-sorted
+  them in the browser.
+- **Focus on the handed-over notice** too (the customer was sent to the list
+  because nothing could be ordered), and on the no-lines sentence.
+- **Question 5** has been answered "the old order's customer, editable", which
+  is what C-12 assumed, so nothing changed for it.
 
-## What is left / not checked
+## What was not done or not shown
 
-- Nothing against a running orders-service or catalog-service: whether the sent
-  request is really accepted, and how fast up to 50 parallel lookups (twice on
-  the usual path) are. Checking that needs the dev-env stack with seed orders
-  whose products are then made inactive, unpriced, re-priced or re-currencied.
-- Screen readers not tried (C-7 is markup only).
-- Known poc limits, for whoever takes it over: if the customer types quantities
-  before the re-order check finishes, the plan's cart replaces them; the race
-  between the check and "Place order" is left to the existing 422 message; a
-  line with no `productId` is skipped silently; the list's hand-over notice
-  comes back if the browser restores history state; new text is hard-coded
-  English (no localization mechanism in the repo).
-- The form's own list can still hold products in other currencies than the
-  re-ordered order; adding one by hand would get a 422 (as on `main` today).
+- No browser, no screenshot, no contrast check of `.notice-warning`
+  (`#fff3cd` / `#e6c463`). No screen reader.
+- `e2e/reorder.spec.ts` is written and type-checked, not run: no stack.
+- Real timings of the lookups were not measured. The time limit is per request,
+  so the usual path may wait up to 2 × 10 s.
+- An old line with a missing or 0 quantity would end up in neither list.
+  orders-service requires 1..999, so it can't happen with a correct answer, and
+  it isn't guarded against.
+- When `?from=` changes while the form stays mounted, the previous plan's
+  notice stays until the new check ends. This isn't in the plan and isn't
+  tested.
+- I couldn't read `knowledge-spike-SPK-0002/repos/web/constitution.md` (access
+  denied), so I used the copy in `knowledge-main/repos/web/constitution.md`.

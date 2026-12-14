@@ -4,11 +4,13 @@
 
 | File | Mark | What to know |
 |---|---|---|
+| `e2e/reorder.spec.ts` | needs work | main path written and type-checked, never run against a seeded stack |
 | `src/api/client.ts` | ready | adds the OrderLine type alias |
-| `src/lib/reorder.test.ts` | ready | unit tests for each reason, price change, duplicates, loadReorder errors |
-| `src/lib/reorder.ts` | needs work | substance is right (planReorder, texts, loadReorder, route-state type); missing localization of texts, handling of lines without productId, and a measured answer on 50 parallel lookups |
-| `src/pages/OrderFormPage.test.tsx` | ready | 8 new tests in their own describe block; existing tests unchanged |
-| `src/pages/OrderFormPage.tsx` | needs work | filled form, merge by ID, notice and redirect work; quantities typed before the check finishes are replaced, texts hard-coded English, no handling of the check/place race beyond the existing 422 message |
-| `src/pages/OrderListPage.test.tsx` | ready | 7 new tests in their own describe block; existing tests unchanged |
-| `src/pages/OrderListPage.tsx` | needs work | Order again button, check, notice and error work; texts hard-coded English, hand-over notice can reappear when the browser restores history state |
-| `src/test/api-mock.ts` | throwaway | made-up sample catalog and old orders plus mockCatalog/mockOrders helpers for the tests; the helpers could be kept, the data is invented |
+| `src/index.css` | needs work | notice-warning added; its colours are not checked for contrast and were never seen in a browser |
+| `src/lib/reorder.test.ts` | ready | unit tests for C-8, C-10, C-12, C-16; one go-1 test updated to expect the signal |
+| `src/lib/reorder.ts` | ready | per-request 10 s limit and abort, named product-less lines, old order's customer and line order, refusal at placing (refusedProductId, whyRefused), all re-order texts |
+| `src/pages/OrderFormPage.test.tsx` | ready | page tests for C-8, C-9, C-10, C-12, C-13, C-14, C-16 |
+| `src/pages/OrderFormPage.tsx` | ready | busy form during the check, old order's customer, re-ordered rows first with old price, warning notice, focus, refused product taken out at placing |
+| `src/pages/OrderListPage.test.tsx` | ready | page tests for C-10, C-11, C-14, C-15, C-16 |
+| `src/pages/OrderListPage.tsx` | ready | one check at a time, abort on leaving, focus to notice, handed-over notice shown once, no-lines sentence |
+| `src/test/api-mock.ts` | ready | sample orders 13-16, refuse() for orders-service's 422, holdBack() for held-back answers |
