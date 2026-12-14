@@ -49,3 +49,13 @@ At 2026-12-14 ~11:55 a fetch of http://localhost:7082/api/products returned ECON
 - Paste the 12 seeded products (id, name, description, category, active, price) into questions.md, so C-1 can be done offline; C-3 by hand and C-4 e2e stay open
 
 **Answer** (the suggestion, taken by globulus, 2026-12-14): Start and seed the dev-env stack and confirm it is up (curl :7082/api/products) before the next build run
+
+## 6. SPK-0001: the seeded dev stack is still not running at the start of this build run, although both Q4 and Q5 were answered with 'start it before the next run'. Should the next run get the catalog some other way?
+
+At 2026-12-14 ~11:56 a fetch of http://localhost:7082/api/products?activeOnly=false&pageSize=200 returned ECONNREFUSED, as did 5173, 7080, 7081, 7083, 8080, 8081 and 3000. `docker compose ls -a` lists no projects. Reads outside the web worktree are refused. Only 5 of the 12 seeded products are known, but C-1 needs all 12 to write related-links.json and run scripts/related-lists.mjs. C-3's check by hand and C-4's e2e run need the running stack. npm test passes 28/28.
+
+- Paste the 12 seeded products (id, name, description, category, active, price) into questions.md, so C-1 can be done offline now; C-3 by hand and C-4 e2e are left for the tester (suggested, since the stack failed to come up twice) *(suggested)*
+- Start the stack and check it from the same machine and user the builder runs as (curl :7082/api/products) right before launching the run
+- Give the builder read access to the dev-env repo and permission to run its docker compose up
+
+**Not answered yet.**

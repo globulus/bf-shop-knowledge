@@ -4,9 +4,9 @@
 
 | File | Mark | What to know |
 |---|---|---|
-| `scripts/related-lists.mjs` | throwaway | the C-1 comparison script, never run because the catalog API was unreachable |
-| `src/lib/related-links.json` | throwaway | holds only the dripper's two trap links; the seed catalog wasn't available |
-| `src/lib/related.test.ts` | needs work | covers C-2's traps, but on a made-up fixture rather than seed data |
-| `src/lib/related.ts` | needs work | the merge, filter and cap logic is sound and tested; the links come from a static file, not catalog-service |
-| `src/pages/OrderFormPage.test.tsx` | needs work | new C-3/C-4 tests pass, but they mock the link file |
-| `src/pages/OrderFormPage.tsx` | throwaway | sketch block with hard-coded English and inline styles |
+| `scripts/related-lists.mjs` | throwaway | C-1 script printing hand-picked vs same-category lists; never run (from 6ab2ff4) |
+| `src/lib/related-links.json` | throwaway | incomplete, only the dripper's trap links; the seed catalog was never reachable |
+| `src/lib/related.test.ts` | throwaway | unit tests for the C-2 traps (from b52e21e) |
+| `src/lib/related.ts` | throwaway | relatedFor() merges hand-picked links, drops in-cart and unorderable products, caps at 4 (from b52e21e) |
+| `src/pages/OrderFormPage.test.tsx` | throwaway | new component tests for C-3; existing tests untouched (from b52e21e) |
+| `src/pages/OrderFormPage.tsx` | throwaway | 'Goes well with' block with hard-coded English text (from b52e21e) |
