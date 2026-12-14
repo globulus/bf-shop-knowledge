@@ -31,7 +31,7 @@ one. Planned after the web shop's search (FR-0004).
 | ID | Title | Priority | Status |
 |---|---|---|---|
 | FR-0003 | Delivery note in the mobile app | must | ready |
-| FR-0006 | Search the products in the mobile app as you type | should | ready |
+| FR-0006 | Search the products in the mobile app as you type | must | ready |
 | NFR-0001 | Product search speed | must | ready |
 
 ## Open questions

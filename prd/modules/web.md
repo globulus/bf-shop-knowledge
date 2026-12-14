@@ -26,7 +26,11 @@ no button to press (FR-0004). A product matches by its name, its SKU, its
 category's name or its description (DEC-0010); case and accents don't matter
 (DEC-0013), and name matches come first (DEC-0014). Each row shows the
 product's description under its name, and a count line says what the search
-found (DEC-0015). On a phone's screen the list fits without sideways
+found (DEC-0015), announced to screen readers once typing pauses (DEC-0019).
+catalog-service lists products by name, then id, and the page drops
+duplicates by id, so no product is listed twice (DEC-0020); when the
+categories can't be loaded, a message says category names can't be searched
+(DEC-0018). On a phone's screen the list fits without sideways
 scrolling and the field doesn't make iOS zoom (FR-0005). The order form's
 product list is not searched (DEC-0011). Research spike SPK-0004 built the
 prototype this starts from.
