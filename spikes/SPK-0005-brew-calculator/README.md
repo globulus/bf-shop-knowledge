@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: at its test.
+Now: at its report.
 
 A greenfield spike: it looked at none of the product's requirements, decisions or code.
 
@@ -24,6 +24,7 @@ A greenfield spike: it looked at none of the product's requirements, decisions o
 | [questions.md](questions.md) | what the agents asked, and people's answers |
 | [plan.md](plan.md) | the claims, and how each is proven |
 | [build.md](build.md) | the builder's report: how to start the prototype |
+| [tests.md](tests.md) | each claim, tried by an agent that did not build it |
 | [evidence/](evidence/) | what shows the claims: screenshots, and the builder's lists and measurements in `build/` |
 | [files.md](files.md) | each file of the prototype, and whether to keep it |
 | [prototype/](prototype/) | the prototype's code |
