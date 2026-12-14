@@ -1,0 +1,1089 @@
+diff --git a/e2e/products.spec.ts b/e2e/products.spec.ts
+index b38a1ada385e9dabb3ca14e81f68c49ae3f8b167..7d99029bf9b63d18e29d3c78f659508ae5e9a124 100644
+--- a/e2e/products.spec.ts
++++ b/e2e/products.spec.ts
+@@ -1,4 +1,4 @@
+-import { expect, test } from '@playwright/test'
++import { expect, test, type Page } from '@playwright/test'
+ 
+ // Needs the seed data from dev-env (seed.sh).
+ 
+@@ -14,7 +14,7 @@ test('search narrows the list', async ({ page }) => {
+   await page.goto('/products')
+   await expect(page.getByTestId('product-row').first()).toBeVisible()
+ 
+-  await page.getByPlaceholder('Name or SKU').fill('grinder')
++  await page.getByPlaceholder("Name, SKU or what it's for").fill('grinder')
+   await page.getByRole('button', { name: 'Search' }).click()
+ 
+   const rows = page.getByTestId('product-row')
+@@ -23,3 +23,140 @@ test('search narrows the list', async ({ page }) => {
+     expect(text.toLowerCase()).toContain('grinder')
+   }
+ })
++
++// SPK-0004: search as you type, by name or by what the product is for.
++
++/** The product names in the list, in order, without their descriptions. */
++function shownNames(page: Page) {
++  return page
++    .locator('[data-testid="product-row"] td.product-name')
++    .evaluateAll((cells) => cells.map((cell) => cell.firstChild?.textContent ?? ''))
++}
++
++async function openList(page: Page) {
++  await page.goto('/products')
++  await expect(page.getByTestId('product-row').first()).toBeVisible()
++}
++
++const searchBox = (page: Page) => page.getByRole('searchbox', { name: 'Search' })
++
++const seedWords: [string, string[]][] = [
++  ['brewing', ['French press 8 cup', 'Paper filters (100)', 'Pour-over dripper']],
++  ['burr', ['Electric grinder', 'Hand grinder']],
++  ['timer', ['Coffee scale']],
++  ['ethiopia', ['Filter beans 250g']],
++  ['dripper', ['Pour-over dripper', 'Paper filters (100)']],
++  ['grinder', ['Electric grinder', 'Hand grinder']],
++]
++
++for (const [word, expected] of seedWords) {
++  test(`typing "${word}" finds what it is for`, async ({ page }) => {
++    await openList(page)
++
++    await searchBox(page).fill(word)
++
++    await expect.poll(() => shownNames(page)).toEqual(expected)
++  })
++}
++
++test('the list narrows with each letter, without asking the server', async ({ page }) => {
++  await openList(page)
++  const all = await page.getByTestId('product-row').count()
++  const requests: string[] = []
++  page.on('request', (request) => {
++    if (request.url().includes('/api/products')) requests.push(request.url())
++  })
++
++  // On the seed, "g" is in every product's text but the tamper's.
++  await searchBox(page).pressSequentially('g')
++  await expect(page.getByTestId('product-row')).toHaveCount(all - 1)
++  await searchBox(page).pressSequentially('r')
++  await expect.poll(() => shownNames(page)).toEqual(['Electric grinder', 'Hand grinder'])
++  await searchBox(page).pressSequentially('i')
++  await expect.poll(() => shownNames(page)).toEqual(['Electric grinder', 'Hand grinder'])
++
++  expect(requests).toEqual([])
++})
++
++test('each row shows its description, and none where there is none', async ({ page }) => {
++  await openList(page)
++
++  await expect(page.getByRole('row', { name: /Filter beans 250g/ })).toContainText('Light roast from Ethiopia.')
++  await expect(page.getByRole('row', { name: /Tamper 58mm/ }).locator('.product-description')).toHaveCount(0)
++})
++
++test('case and accents do not matter', async ({ page }) => {
++  await openList(page)
++
++  for (const text of ['ESPRESSO', 'éspresso']) {
++    await searchBox(page).fill(text)
++    await expect.poll(() => shownNames(page)).toEqual(['Espresso beans 1kg'])
++  }
++})
++
++for (const text of ['xyz', '%', '_']) {
++  test(`"${text}" finds nothing and says so`, async ({ page }) => {
++    await openList(page)
++
++    await searchBox(page).fill(text)
++
++    await expect(page.getByTestId('product-row')).toHaveCount(0)
++    await expect(page.getByRole('status')).toHaveText(`No products match “${text}”.`)
++    await expect(searchBox(page)).toHaveValue(text)
++  })
++}
++
++test('Escape brings the whole list back', async ({ page }) => {
++  await openList(page)
++  const all = await page.getByTestId('product-row').count()
++
++  await searchBox(page).fill('xyz')
++  await expect(page.getByTestId('product-row')).toHaveCount(0)
++  await searchBox(page).press('Escape')
++
++  await expect(searchBox(page)).toHaveValue('')
++  await expect(page.getByTestId('product-row')).toHaveCount(all)
++  await expect(page.getByRole('status')).toHaveText(`${all} products`)
++})
++
++test('the category and the text combine', async ({ page }) => {
++  await openList(page)
++
++  await page.getByLabel('Category').selectOption({ label: 'Grinders' })
++  await searchBox(page).fill('hand')
++
++  await expect.poll(() => shownNames(page)).toEqual(['Hand grinder'])
++  await expect(page.getByRole('status')).toHaveText(/^1 of \d+ products$/)
++})
++
++test('a failing catalog shows its message and keeps the search field', async ({ page }) => {
++  await page.route('**/api/products**', (route) =>
++    route.fulfill({ status: 500, json: { error: 'internal', message: 'Database unavailable' } }),
++  )
++
++  await page.goto('/products')
++
++  await expect(page.getByText('Database unavailable')).toBeVisible()
++  await expect(searchBox(page)).toBeVisible()
++})
++
++// A string, as the e2e tests are type-checked without the DOM library.
++const fitsSideways = (page: Page) =>
++  page.evaluate<boolean>('document.documentElement.scrollWidth <= window.innerWidth')
++
++test.describe('on a phone', () => {
++  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
++
++  test('fits the screen and still searches', async ({ page }) => {
++    await openList(page)
++
++    expect(await fitsSideways(page)).toBe(true)
++    await expect(page.getByRole('row', { name: /Espresso beans 1kg/ })).toBeVisible()
++
++    await searchBox(page).tap()
++    await searchBox(page).fill('burr')
++
++    await expect.poll(() => shownNames(page)).toEqual(['Electric grinder', 'Hand grinder'])
++    expect(await fitsSideways(page)).toBe(true)
++  })
++})
+diff --git a/src/index.css b/src/index.css
+index f6f869983cdf354769dbefad9ab9a33bea4b43b4..444d5c1f56a65b4b788fb40732c088373b3f4198 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -138,3 +138,117 @@ button:disabled {
+   align-items: center;
+   margin-top: 1rem;
+ }
++
++.toolbar-end {
++  margin-left: auto;
++}
++
++.search-field input {
++  min-width: 16rem;
++}
++
++.search-status,
++.search-cap {
++  margin: 0 0 0.75rem;
++  font-size: 0.9rem;
++  color: var(--muted);
++}
++
++.product-description {
++  display: block;
++  font-size: 0.85rem;
++  color: var(--muted);
++}
++
++/* Phones: the toolbar stacks and each product row becomes a block. The table
++   keeps explicit roles in the markup, as display: block drops the implicit
++   ones in some browsers. */
++@media (max-width: 600px) {
++  .app-header {
++    flex-wrap: wrap;
++    gap: 0.25rem 1rem;
++    padding: 0.5rem 1rem;
++  }
++
++  main {
++    padding: 1rem;
++  }
++
++  .toolbar {
++    flex-direction: column;
++    align-items: stretch;
++  }
++
++  .toolbar input,
++  .toolbar select,
++  .search-field input {
++    width: 100%;
++    min-width: 0;
++    box-sizing: border-box;
++  }
++
++  .toolbar-end {
++    margin-left: 0;
++  }
++
++  .product-table,
++  .product-table tbody {
++    display: block;
++  }
++
++  /* Hidden from sight, still read by screen readers. */
++  .product-table thead {
++    position: absolute;
++    width: 1px;
++    height: 1px;
++    overflow: hidden;
++    clip-path: inset(50%);
++    white-space: nowrap;
++  }
++
++  .product-table tr {
++    display: grid;
++    grid-template-columns: auto 1fr auto;
++    grid-template-areas:
++      'name name price'
++      'sku category price';
++    column-gap: 0.75rem;
++    padding: 0.6rem 0.75rem;
++    border-bottom: 1px solid #eee;
++  }
++
++  .product-table td {
++    display: block;
++    padding: 0;
++    border: none;
++    min-width: 0;
++    overflow-wrap: anywhere;
++  }
++
++  .product-table .product-name {
++    grid-area: name;
++    font-weight: 600;
++  }
++
++  .product-table .product-description {
++    font-weight: normal;
++  }
++
++  .product-table .product-sku {
++    grid-area: sku;
++    font-size: 0.85rem;
++    color: var(--muted);
++  }
++
++  .product-table .product-category {
++    grid-area: category;
++    font-size: 0.85rem;
++    color: var(--muted);
++  }
++
++  .product-table .product-price {
++    grid-area: price;
++    align-self: start;
++    white-space: nowrap;
++  }
++}
+diff --git a/src/lib/productSearch.test.ts b/src/lib/productSearch.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..81f7281cec1ba5c2a8e319d8a8372d9860cfc85b
+--- /dev/null
++++ b/src/lib/productSearch.test.ts
+@@ -0,0 +1,153 @@
++import { describe, expect, it } from 'vitest'
++import { indexProducts, matchProducts, normalize, searchIndex, type SearchableProduct } from './productSearch'
++
++const categories = new Map([
++  [1, 'Coffee'],
++  [2, 'Grinders'],
++  [3, 'Brewing'],
++  [4, 'Accessories'],
++])
++
++// The dev-env seed's active products (seed/catalog.sql), so the words the
++// tester types on the running stack are checked here too.
++const seed: SearchableProduct[] = [
++  { sku: 'BEAN-ESP-1KG', name: 'Espresso beans 1kg', description: 'Dark roast, chocolate and hazelnut.', categoryId: 1 },
++  { sku: 'BEAN-FLT-250', name: 'Filter beans 250g', description: 'Light roast from Ethiopia. Floral.', categoryId: 1 },
++  { sku: 'BEAN-DEC-500', name: 'Decaf beans 500g', description: 'Swiss water process.', categoryId: 1 },
++  { sku: 'GR-HAND-01', name: 'Hand grinder', description: 'Steel burrs, 35 g hopper.', categoryId: 2 },
++  { sku: 'GR-ELEC-02', name: 'Electric grinder', description: '40 mm flat burrs, 30 settings.', categoryId: 2 },
++  { sku: 'BRW-V60-02', name: 'Pour-over dripper', description: 'Ceramic, size 02.', categoryId: 3 },
++  { sku: 'BRW-PRESS-8', name: 'French press 8 cup', description: 'Borosilicate glass.', categoryId: 3 },
++  { sku: 'ACC-JUG-350', name: 'Milk jug', description: 'Stainless steel, 350 ml.', categoryId: 4 },
++  { sku: 'ACC-TAMP-58', name: 'Tamper 58mm', categoryId: 4 },
++  { sku: 'ACC-SCALE-1', name: 'Coffee scale', description: 'With timer. 0.1 g resolution.', categoryId: 4 },
++  { sku: 'BRW-FILT-100', name: 'Paper filters (100)', description: 'For the pour-over dripper.', categoryId: 3 },
++]
++
++const names = (products: SearchableProduct[]) => products.map((p) => p.name)
++const find = (text: string, products = seed) => names(matchProducts(products, categories, text))
++
++describe('normalize', () => {
++  it('folds case and accents, đ included', () => {
++    expect(normalize('ĆEVAPI Đuveč Šljiva Žganci éspresso')).toBe('cevapi duvec sljiva zganci espresso')
++  })
++})
++
++describe('matchProducts', () => {
++  const madeUp: SearchableProduct[] = [
++    { sku: 'X-1', name: 'Alpha', description: 'Good for cold brew.', categoryId: 1 },
++    { sku: 'ZETA-77', name: 'Beta', categoryId: 1 },
++    { sku: 'X-3', name: 'Gamma', categoryId: 3 },
++    { sku: 'X-4', name: 'Delta kettle', categoryId: 1 },
++  ]
++
++  it('finds a word that is only in the description', () => {
++    expect(find('cold', madeUp)).toEqual(['Alpha'])
++  })
++
++  it('finds a word that is only in the category name', () => {
++    expect(find('brewing', madeUp)).toEqual(['Gamma'])
++  })
++
++  it('finds a word that is only in the SKU', () => {
++    expect(find('zeta', madeUp)).toEqual(['Beta'])
++  })
++
++  it('finds a word that is only in the name', () => {
++    expect(find('kettle', madeUp)).toEqual(['Delta kettle'])
++  })
++
++  it('needs every word to match, in any field', () => {
++    expect(find('pour dripper')).toEqual(['Pour-over dripper', 'Paper filters (100)'])
++    expect(find('pour glass')).toEqual([])
++  })
++
++  it.each([
++    ['brewing', ['French press 8 cup', 'Paper filters (100)', 'Pour-over dripper']],
++    ['burr', ['Electric grinder', 'Hand grinder']],
++    ['timer', ['Coffee scale']],
++    ['ethiopia', ['Filter beans 250g']],
++    ['dripper', ['Pour-over dripper', 'Paper filters (100)']],
++    ['grinder', ['Electric grinder', 'Hand grinder']],
++  ])('finds the seed products for "%s"', (text, expected) => {
++    expect(find(text)).toEqual(expected)
++  })
++
++  it('ranks name start, name word, name inside, SKU, category, description', () => {
++    const products: SearchableProduct[] = [
++      { sku: 'S-1', name: 'Zulu', description: 'has tea in it', categoryId: 1 },
++      { sku: 'S-2', name: 'Yankee', categoryId: 5 },
++      { sku: 'TEA-1', name: 'Xray', categoryId: 1 },
++      { sku: 'S-4', name: 'Whisksteady', categoryId: 1 },
++      { sku: 'S-5', name: 'Victor tea', categoryId: 1 },
++      { sku: 'S-6', name: 'Tea uniform', categoryId: 1 },
++      { sku: 'S-7', name: 'Tea alpha', categoryId: 1 },
++    ]
++    const cats = new Map([
++      [1, 'Other'],
++      [5, 'Teapots'],
++    ])
++
++    expect(names(matchProducts(products, cats, 'tea'))).toEqual([
++      'Tea alpha',
++      'Tea uniform',
++      'Victor tea',
++      'Whisksteady',
++      'Xray',
++      'Yankee',
++      'Zulu',
++    ])
++  })
++
++  it('ignores case and accents in what is typed', () => {
++    for (const text of ['ESPRESSO', 'éspresso', 'Espresso']) {
++      expect(find(text)).toEqual(['Espresso beans 1kg'])
++    }
++  })
++
++  it('finds accented names typed without accents, and the other way round', () => {
++    const products: SearchableProduct[] = [
++      { sku: 'H-1', name: 'Ćevapi začin' },
++      { sku: 'H-2', name: 'Đuveč' },
++      { sku: 'H-3', name: 'Sir s vrhnjem', description: 'Za štrukle' },
++      { sku: 'H-4', name: 'Kava' },
++    ]
++
++    expect(find('cevapi zacin', products)).toEqual(['Ćevapi začin'])
++    expect(find('duvec', products)).toEqual(['Đuveč'])
++    expect(find('strukle', products)).toEqual(['Sir s vrhnjem'])
++    expect(find('káva', products)).toEqual(['Kava'])
++    expect(find('ĐUVEČ', products)).toEqual(['Đuveč'])
++  })
++
++  it('takes % and _ literally', () => {
++    expect(find('%')).toEqual([])
++    expect(find('_')).toEqual([])
++    expect(find('100%', [{ name: '100% arabica' }, { name: 'Robusta' }])).toEqual(['100% arabica'])
++  })
++
++  it('keeps every product, in its order, for blank text', () => {
++    expect(find('   ')).toEqual(names(seed))
++    expect(find('')).toEqual(names(seed))
++  })
++
++  it('filters 5,000 products in well under 50 ms', () => {
++    const many: SearchableProduct[] = Array.from({ length: 5000 }, (_, i) => ({
++      sku: `SKU-${i}`,
++      name: `Product ${i} ${['grinder', 'kettle', 'beans', 'scale'][i % 4]}`,
++      description: `Made-up description number ${i}, for brewing and storage. `.repeat(3),
++      categoryId: (i % 4) + 1,
++    }))
++    const index = indexProducts(many, categories)
++    const timings: number[] = []
++
++    for (let run = 0; run < 20; run++) {
++      const start = performance.now()
++      searchIndex(index, ['g', 'gr', 'gri', 'grin', 'brew', 'stor sca'][run % 6])
++      timings.push(performance.now() - start)
++    }
++
++    timings.sort((a, b) => a - b)
++    expect(timings[10]).toBeLessThan(50)
++  })
++})
+diff --git a/src/lib/productSearch.ts b/src/lib/productSearch.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..240daefce01e6e8244d8070dc0bba894ce493375
+--- /dev/null
++++ b/src/lib/productSearch.ts
+@@ -0,0 +1,124 @@
++// Matching for the product search. Pure functions, no React: the rules here
++// (fields, folding, ranking) are meant to move to catalog-service unchanged
++// once the catalog is too big to load into the page (SPK-0004, option A).
++
++/** What the matcher needs of a product. Product from the API fits it. */
++export interface SearchableProduct {
++  name?: string
++  sku?: string
++  description?: string
++  categoryId?: number
++}
++
++/**
++ * Lower case, accents removed (č→c, é→e), đ→d. Unicode decomposition leaves
++ * đ alone because it is a letter of its own, not d with a mark.
++ */
++export function normalize(text: string): string {
++  return text
++    .toLowerCase()
++    .normalize('NFD')
++    .replace(/\p{M}/gu, '')
++    .replace(/đ/g, 'd')
++}
++
++/** The typed text as normalized words. Blank text gives none. */
++export function searchWords(text: string): string[] {
++  return normalize(text).split(/\s+/).filter(Boolean)
++}
++
++// Where a word matched, best first. A product ranks by its weakest word.
++const Tier = {
++  NameStart: 0,
++  NameWordStart: 1,
++  NameContains: 2,
++  Sku: 3,
++  Category: 4,
++  Description: 5,
++} as const
++
++const NO_MATCH = 99
++
++export interface IndexedProduct<P> {
++  product: P
++  name: string
++  sku: string
++  category: string
++  description: string
++}
++
++/** Normalizes every product's text once, so typing only compares strings. */
++export function indexProducts<P extends SearchableProduct>(
++  products: readonly P[],
++  categoryNames: ReadonlyMap<number, string>,
++): IndexedProduct<P>[] {
++  return products.map((product) => ({
++    product,
++    name: normalize(product.name ?? ''),
++    sku: normalize(product.sku ?? ''),
++    category: normalize(product.categoryId === undefined ? '' : (categoryNames.get(product.categoryId) ?? '')),
++    description: normalize(product.description ?? ''),
++  }))
++}
++
++const isWordChar = (c: string) => /[\p{L}\p{N}]/u.test(c)
++
++function nameTier(name: string, word: string): number {
++  let best = NO_MATCH
++  for (let i = name.indexOf(word); i !== -1; i = name.indexOf(word, i + 1)) {
++    if (i === 0) return Tier.NameStart
++    best = Math.min(best, isWordChar(name[i - 1]) ? Tier.NameContains : Tier.NameWordStart)
++  }
++  return best
++}
++
++function wordTier(entry: IndexedProduct<unknown>, word: string): number {
++  const inName = nameTier(entry.name, word)
++  if (inName !== NO_MATCH) return inName
++  if (entry.sku.includes(word)) return Tier.Sku
++  if (entry.category.includes(word)) return Tier.Category
++  if (entry.description.includes(word)) return Tier.Description
++  return NO_MATCH
++}
++
++/**
++ * The products where every typed word occurs in the name, SKU, category name
++ * or description, best match first. Words are matched literally, so % and _
++ * are plain characters. Blank text keeps every product in its given order.
++ */
++export function searchIndex<P extends SearchableProduct>(index: readonly IndexedProduct<P>[], text: string): P[] {
++  const words = searchWords(text)
++  if (words.length === 0) return index.map((entry) => entry.product)
++
++  const hits: { entry: IndexedProduct<P>; worst: number; total: number }[] = []
++  for (const entry of index) {
++    let worst = 0
++    let total = 0
++    for (const word of words) {
++      const tier = wordTier(entry, word)
++      if (tier === NO_MATCH) {
++        worst = NO_MATCH
++        break
++      }
++      worst = Math.max(worst, tier)
++      total += tier
++    }
++    if (worst !== NO_MATCH) hits.push({ entry, worst, total })
++  }
++
++  hits.sort((a, b) => a.worst - b.worst || a.total - b.total || compareNames(a.entry, b.entry))
++  return hits.map((hit) => hit.entry.product)
++}
++
++function compareNames(a: IndexedProduct<unknown>, b: IndexedProduct<unknown>): number {
++  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
++}
++
++/** indexProducts and searchIndex in one call, for a single search. */
++export function matchProducts<P extends SearchableProduct>(
++  products: readonly P[],
++  categoryNames: ReadonlyMap<number, string>,
++  text: string,
++): P[] {
++  return searchIndex(indexProducts(products, categoryNames), text)
++}
+diff --git a/src/pages/ProductListPage.test.tsx b/src/pages/ProductListPage.test.tsx
+index e4016f23b9114583031a848687eec826ab4e05fd..de59f02677ae67c38d80cfbfd87ea00f228cdfe8 100644
+--- a/src/pages/ProductListPage.test.tsx
++++ b/src/pages/ProductListPage.test.tsx
+@@ -1,8 +1,8 @@
+-import { render, screen } from '@testing-library/react'
++import { render, screen, within } from '@testing-library/react'
+ import userEvent from '@testing-library/user-event'
+ import { MemoryRouter } from 'react-router-dom'
+ import { beforeEach, describe, expect, it, vi } from 'vitest'
+-import { catalogGet, fail, ok, resetApiMocks, sampleProducts } from '../test/api-mock'
++import { catalogGet, fail, manyProducts, ok, pagedProducts, resetApiMocks, sampleProducts } from '../test/api-mock'
+ import ProductListPage from './ProductListPage'
+ 
+ vi.mock('../api/client', async (orig) => ({
+@@ -11,6 +11,11 @@ vi.mock('../api/client', async (orig) => ({
+   ordersApi: { GET: vi.fn(), POST: vi.fn() },
+ }))
+ 
++const categories = [
++  { id: 1, name: 'Coffee', slug: 'coffee' },
++  { id: 2, name: 'Grinders', slug: 'grinders' },
++]
++
+ function renderPage() {
+   return render(
+     <MemoryRouter>
+@@ -19,18 +24,23 @@ function renderPage() {
+   )
+ }
+ 
++/** Serves categories, and the given products in pages. */
++function serve(products: unknown[], total?: number) {
++  const page = pagedProducts(products, total)
++  catalogGet.mockImplementation((path: string, init?: { params?: { query?: object } }) =>
++    path === '/api/categories' ? ok(categories) : page(init?.params?.query ?? {}),
++  )
++}
++
++const productCalls = () => catalogGet.mock.calls.filter(([path]) => path === '/api/products')
++const rowNames = () =>
++  screen.queryAllByTestId('product-row').map((row) => within(row).getAllByRole('cell')[0].firstChild?.textContent)
++const searchBox = () => screen.getByRole('searchbox', { name: 'Search' })
++
+ describe('ProductListPage', () => {
+   beforeEach(() => {
+     resetApiMocks()
+-    catalogGet.mockImplementation((path: string) => {
+-      if (path === '/api/categories') {
+-        return ok([
+-          { id: 1, name: 'Coffee', slug: 'coffee' },
+-          { id: 2, name: 'Grinders', slug: 'grinders' },
+-        ])
+-      }
+-      return ok({ items: sampleProducts, total: 3, page: 0, pageSize: 100 })
+-    })
++    serve(sampleProducts)
+   })
+ 
+   it('lists products with price and category', async () => {
+@@ -53,12 +63,11 @@ describe('ProductListPage', () => {
+     renderPage()
+     await screen.findByText('Espresso beans 1kg')
+ 
+-    await userEvent.type(screen.getByPlaceholderText('Name or SKU'), 'grinder')
++    await userEvent.type(screen.getByPlaceholderText("Name, SKU or what it's for"), 'grinder')
+     await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+ 
+-    expect(catalogGet).toHaveBeenLastCalledWith('/api/products', {
+-      params: { query: { q: 'grinder', categoryId: undefined, pageSize: 100 } },
+-    })
++    expect(catalogGet).toHaveBeenCalledWith('/api/products', { params: { query: { page: 0, pageSize: 200 } } })
++    expect(rowNames()).toEqual(['Hand grinder'])
+   })
+ 
+   it('shows the catalog error message', async () => {
+@@ -69,5 +78,190 @@ describe('ProductListPage', () => {
+     renderPage()
+ 
+     expect(await screen.findByText('Database unavailable')).toBeInTheDocument()
++    expect(searchBox()).toBeInTheDocument()
++  })
++
++  describe('matching what the product is for (C-1)', () => {
++    it('shows each description under its name, and no empty line without one', async () => {
++      renderPage()
++
++      const espresso = (await screen.findByText('Espresso beans 1kg')).closest('td')!
++      expect(within(espresso).getByText('Dark roast for espresso.')).toHaveClass('product-description')
++      const sample = screen.getByText('Free sample').closest('td')!
++      expect(sample.querySelector('.product-description')).toBeNull()
++    })
++
++    it('finds a product by a word in its description or its category', async () => {
++      renderPage()
++      await screen.findByText('Espresso beans 1kg')
++
++      await userEvent.type(searchBox(), 'burrs')
++      expect(rowNames()).toEqual(['Hand grinder'])
++
++      await userEvent.clear(searchBox())
++      await userEvent.type(searchBox(), 'coffee')
++      expect(rowNames()).toEqual(['Espresso beans 1kg', 'Free sample'])
++    })
++  })
++
++  describe('narrowing as you type (C-2)', () => {
++    it('narrows after every letter without asking the server again', async () => {
++      serve([
++        { id: 1, sku: 'P-1', name: 'Hand grinder', categoryId: 1 },
++        { id: 2, sku: 'P-2', name: 'Green tea', categoryId: 1 },
++        { id: 3, sku: 'P-3', name: 'Mug', categoryId: 1 },
++        { id: 4, sku: 'P-4', name: 'Cup', categoryId: 1 },
++      ])
++      renderPage()
++      await screen.findByText('Cup')
++
++      await userEvent.type(searchBox(), 'g')
++      expect(rowNames()).toEqual(['Green tea', 'Hand grinder', 'Mug'])
++      await userEvent.type(searchBox(), 'r')
++      expect(rowNames()).toEqual(['Green tea', 'Hand grinder'])
++      await userEvent.type(searchBox(), 'i')
++      expect(rowNames()).toEqual(['Hand grinder'])
++
++      expect(productCalls()).toHaveLength(1)
++    })
++
++    it('puts name matches above description matches', async () => {
++      serve([
++        { id: 1, sku: 'P-1', name: 'Paper filters', description: 'For the pour-over dripper.', categoryId: 1 },
++        { id: 2, sku: 'P-2', name: 'Pour-over dripper', categoryId: 1 },
++      ])
++      renderPage()
++      await screen.findByText('Paper filters')
++
++      await userEvent.type(searchBox(), 'dripper')
++
++      expect(rowNames()).toEqual(['Pour-over dripper', 'Paper filters'])
++    })
++  })
++
++  describe('empty, wrong and slow cases (C-4)', () => {
++    it.each(['xyz', '%', '_'])('shows no rows and says so for "%s", keeping the text', async (text) => {
++      renderPage()
++      await screen.findByText('Espresso beans 1kg')
++
++      await userEvent.type(searchBox(), text)
++
++      expect(screen.queryAllByTestId('product-row')).toHaveLength(0)
++      expect(screen.getByRole('status')).toHaveTextContent(`No products match “${text}”.`)
++      expect(searchBox()).toHaveValue(text)
++    })
++
++    it('shows everything again for spaces only, and after Escape', async () => {
++      renderPage()
++      await screen.findByText('Espresso beans 1kg')
++
++      await userEvent.type(searchBox(), '   ')
++      expect(screen.getAllByTestId('product-row')).toHaveLength(3)
++
++      await userEvent.type(searchBox(), 'xyz')
++      expect(screen.queryAllByTestId('product-row')).toHaveLength(0)
++      await userEvent.type(searchBox(), '{Escape}')
++      expect(searchBox()).toHaveValue('')
++      expect(screen.getAllByTestId('product-row')).toHaveLength(3)
++    })
++
++    it('takes typing while loading and applies it when the list arrives', async () => {
++      let arrive: (value: unknown) => void = () => {}
++      catalogGet.mockImplementation((path: string) =>
++        path === '/api/categories'
++          ? ok(categories)
++          : new Promise((resolve) => {
++              arrive = resolve
++            }),
++      )
++      renderPage()
++
++      expect(screen.getByText('Loading…')).toBeInTheDocument()
++      await userEvent.type(searchBox(), 'hand')
++      arrive({ data: { items: sampleProducts, total: 3, page: 0, pageSize: 200 }, error: undefined })
++
++      expect(await screen.findByText('Hand grinder')).toBeInTheDocument()
++      expect(rowNames()).toEqual(['Hand grinder'])
++      expect(screen.queryByText('Loading…')).toBeNull()
++    })
++
++    it('says so when the products cannot be reached', async () => {
++      catalogGet.mockImplementation((path: string) =>
++        path === '/api/categories' ? ok(categories) : Promise.reject(new TypeError('Failed to fetch')),
++      )
++
++      renderPage()
++
++      expect(await screen.findByText('Could not load products.')).toBeInTheDocument()
++      expect(searchBox()).toBeInTheDocument()
++    })
++
++    it('still lists products when the categories cannot be loaded', async () => {
++      catalogGet.mockImplementation((path: string, init?: { params?: { query?: object } }) =>
++        path === '/api/categories'
++          ? Promise.reject(new TypeError('Failed to fetch'))
++          : pagedProducts(sampleProducts)(init?.params?.query ?? {}),
++      )
++
++      renderPage()
++
++      expect(await screen.findByText('Espresso beans 1kg')).toBeInTheDocument()
++      expect(screen.getAllByTestId('product-row')).toHaveLength(3)
++    })
++  })
++
++  describe('the whole catalog (C-6)', () => {
++    it('loads every page and finds a product past the first', async () => {
++      serve(manyProducts(450))
++      renderPage()
++      await screen.findByText('Product 1')
++
++      expect(productCalls().map(([, init]) => init.params.query)).toEqual([
++        { page: 0, pageSize: 200 },
++        { page: 1, pageSize: 200 },
++        { page: 2, pageSize: 200 },
++      ])
++      await userEvent.type(searchBox(), 'product 450')
++      expect(rowNames()).toEqual(['Product 450'])
++    })
++
++    it('stops at the cap and says how much is searched', async () => {
++      serve(manyProducts(2000), 5000)
++      renderPage()
++
++      expect(await screen.findByText('Only the first 2,000 of 5,000 products are searched.')).toBeInTheDocument()
++      const pages = productCalls().map(([, init]) => init.params.query.page)
++      expect(pages).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
++    })
++  })
++
++  describe('the count (C-7)', () => {
++    it('reads out how many match in a live region', async () => {
++      renderPage()
++      await screen.findByText('Espresso beans 1kg')
++      const status = screen.getByRole('status')
++
++      expect(status).toHaveAttribute('aria-live', 'polite')
++      expect(status).toHaveTextContent('3 products')
++      await userEvent.type(searchBox(), 'grinder')
++      expect(status).toHaveTextContent('1 of 3 products')
++    })
++  })
++
++  describe('the category filter (C-8)', () => {
++    it('combines with the text, without loading again', async () => {
++      renderPage()
++      await screen.findByText('Espresso beans 1kg')
++
++      await userEvent.selectOptions(screen.getByLabelText('Category'), 'Coffee')
++      expect(rowNames()).toEqual(['Espresso beans 1kg', 'Free sample'])
++      await userEvent.type(searchBox(), 'free')
++      expect(rowNames()).toEqual(['Free sample'])
++      await userEvent.selectOptions(screen.getByLabelText('Category'), 'Grinders')
++      expect(rowNames()).toEqual([])
++      expect(screen.getByRole('status')).toHaveTextContent('No products match “free”.')
++
++      expect(productCalls()).toHaveLength(1)
++    })
+   })
+ })
+diff --git a/src/pages/ProductListPage.tsx b/src/pages/ProductListPage.tsx
+index 4b714313332d4925033fc0a9796fd28fe03106a9..134e28df66c5c05390384c3beaf9c35e37e5c0fa 100644
+--- a/src/pages/ProductListPage.tsx
++++ b/src/pages/ProductListPage.tsx
+@@ -1,34 +1,62 @@
+-import { useEffect, useState, type FormEvent } from 'react'
++import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
+ import { Link } from 'react-router-dom'
+ import { catalogApi, errorMessage, type Category, type Product } from '../api/client'
+ import { formatMoney } from '../lib/money'
++import { indexProducts, searchIndex } from '../lib/productSearch'
++
++// The page searches the whole catalog in the browser, so it loads every page
++// up front. catalog-service caps pageSize at 200. Past the cap, searching has
++// to move to the server (SPK-0004, option A).
++const PAGE_SIZE = 200
++const MAX_PAGES = 10
++
++interface Catalog {
++  products: Product[]
++  total: number
++}
++
++async function loadCatalog(): Promise<Catalog | { error: string }> {
++  const fetchPage = (page: number) =>
++    catalogApi.GET('/api/products', { params: { query: { page, pageSize: PAGE_SIZE } } })
++
++  const first = await fetchPage(0)
++  if (first.error || !first.data) return { error: errorMessage(first.error, 'Could not load products.') }
++
++  const total = first.data.total ?? first.data.items?.length ?? 0
++  const pages = Math.min(Math.ceil(total / PAGE_SIZE), MAX_PAGES)
++  const rest = await Promise.all(Array.from({ length: Math.max(pages - 1, 0) }, (_, i) => fetchPage(i + 1)))
++  const failed = rest.find((r) => r.error || !r.data)
++  if (failed) return { error: errorMessage(failed.error, 'Could not load products.') }
++
++  return { products: [first.data, ...rest.map((r) => r.data!)].flatMap((p) => p.items ?? []), total }
++}
+ 
+ export default function ProductListPage() {
+-  const [products, setProducts] = useState<Product[] | null>(null)
++  const [catalog, setCatalog] = useState<Catalog | null>(null)
+   const [categories, setCategories] = useState<Category[]>([])
+   const [categoryId, setCategoryId] = useState<number | undefined>()
+   const [query, setQuery] = useState('')
+-  const [search, setSearch] = useState('')
+   const [error, setError] = useState<string | null>(null)
+ 
+   useEffect(() => {
+-    catalogApi.GET('/api/categories').then(({ data }) => setCategories(data ?? []))
++    // Without categories the list still works; only category matching is lost.
++    catalogApi
++      .GET('/api/categories')
++      .then(({ data }) => setCategories(data ?? []))
++      .catch(() => setCategories([]))
+   }, [])
+ 
+   useEffect(() => {
+     let cancelled = false
+-    catalogApi
+-      .GET('/api/products', {
+-        params: { query: { q: search || undefined, categoryId, pageSize: 100 } },
+-      })
+-      .then(({ data, error }) => {
++    loadCatalog()
++      .then((result) => {
+         if (cancelled) return
+-        if (error || !data) {
+-          setError(errorMessage(error, 'Could not load products.'))
++        if ('error' in result) {
++          setError(result.error)
+           return
+         }
+         setError(null)
+-        setProducts(data.items ?? [])
++        setCatalog(result)
+       })
+       .catch(() => {
+         if (!cancelled) setError('Could not load products.')
+@@ -36,22 +64,49 @@ export default function ProductListPage() {
+     return () => {
+       cancelled = true
+     }
+-  }, [search, categoryId])
++  }, [])
+ 
++  const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id!, c.name])), [categories])
++  const index = useMemo(() => indexProducts(catalog?.products ?? [], categoryNames), [catalog, categoryNames])
++  const products = useMemo(
++    () => searchIndex(index, query).filter((p) => categoryId === undefined || p.categoryId === categoryId),
++    [index, query, categoryId],
++  )
++
++  // The list follows the text as it is typed; Search and Enter stay for those
++  // who expect them, and only keep the page from submitting.
+   function onSearch(event: FormEvent) {
+     event.preventDefault()
+-    setSearch(query.trim())
+   }
+ 
+-  const categoryName = (id?: number) => categories.find((c) => c.id === id)?.name ?? ''
++  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
++    if (event.key === 'Escape') setQuery('')
++  }
++
++  const loaded = catalog?.products.length ?? 0
++  const filtered = query.trim() !== '' || categoryId !== undefined
++
++  let status = ''
++  if (catalog && products.length === 0) {
++    status = query.trim() ? `No products match “${query.trim()}”.` : 'No products found.'
++  } else if (catalog) {
++    status = filtered ? `${products.length} of ${countOf(loaded)}` : countOf(loaded)
++  }
+ 
+   return (
+     <section>
+       <h1>Products</h1>
+-      <form className="toolbar" onSubmit={onSearch}>
+-        <label>
++      <form className="toolbar" onSubmit={onSearch} role="search">
++        <label className="search-field">
+           Search
+-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Name or SKU" />
++          <input
++            type="search"
++            enterKeyHint="search"
++            value={query}
++            onChange={(e) => setQuery(e.target.value)}
++            onKeyDown={onKeyDown}
++            placeholder="Name, SKU or what it's for"
++          />
+         </label>
+         <label>
+           Category
+@@ -68,31 +123,51 @@ export default function ProductListPage() {
+           </select>
+         </label>
+         <button type="submit">Search</button>
+-        <Link to="/orders/new" style={{ marginLeft: 'auto' }}>
++        <Link to="/orders/new" className="toolbar-end">
+           Start an order →
+         </Link>
+       </form>
+ 
++      <p role="status" aria-live="polite" className="search-status">
++        {status}
++      </p>
++      {catalog && catalog.total > loaded && (
++        <p className="search-cap">
++          Only the first {loaded.toLocaleString('en-IE')} of {catalog.total.toLocaleString('en-IE')} products are
++          searched.
++        </p>
++      )}
++
+       {error && <p className="error">{error}</p>}
+-      {products === null && !error && <p>Loading…</p>}
+-      {products?.length === 0 && <p>No products found.</p>}
+-      {products && products.length > 0 && (
+-        <table>
+-          <thead>
+-            <tr>
+-              <th>Name</th>
+-              <th>SKU</th>
+-              <th>Category</th>
+-              <th className="num">Price</th>
++      {catalog === null && !error && <p>Loading…</p>}
++      {products.length > 0 && (
++        <table className="product-table" role="table">
++          <thead role="rowgroup">
++            <tr role="row">
++              <th role="columnheader">Name</th>
++              <th role="columnheader">SKU</th>
++              <th role="columnheader">Category</th>
++              <th role="columnheader" className="num">
++                Price
++              </th>
+             </tr>
+           </thead>
+-          <tbody>
++          <tbody role="rowgroup">
+             {products.map((p) => (
+-              <tr key={p.id} data-testid="product-row">
+-                <td>{p.name}</td>
+-                <td>{p.sku}</td>
+-                <td>{categoryName(p.categoryId)}</td>
+-                <td className="num">{formatMoney(p.price?.amount, p.price?.currency)}</td>
++              <tr key={p.id} role="row" data-testid="product-row">
++                <td role="cell" className="product-name">
++                  {p.name}
++                  {p.description && <span className="product-description">{p.description}</span>}
++                </td>
++                <td role="cell" className="product-sku">
++                  {p.sku}
++                </td>
++                <td role="cell" className="product-category">
++                  {p.categoryId === undefined ? '' : categoryNames.get(p.categoryId)}
++                </td>
++                <td role="cell" className="num product-price">
++                  {formatMoney(p.price?.amount, p.price?.currency)}
++                </td>
+               </tr>
+             ))}
+           </tbody>
+@@ -101,3 +176,7 @@ export default function ProductListPage() {
+     </section>
+   )
+ }
++
++function countOf(n: number): string {
++  return n === 1 ? '1 product' : `${n} products`
++}
+diff --git a/src/test/api-mock.ts b/src/test/api-mock.ts
+index 5831095ee7a1a083953e753fcfff1a33b5e3ba88..f381a619a2921779691bb98ab7014b1dc5b02e9c 100644
+--- a/src/test/api-mock.ts
++++ b/src/test/api-mock.ts
+@@ -23,7 +23,32 @@ export function resetApiMocks() {
+ }
+ 
+ export const sampleProducts = [
+-  { id: 1, sku: 'BEAN-1KG', name: 'Espresso beans 1kg', active: true, categoryId: 1, price: { amount: 18.9, currency: 'EUR' } },
+-  { id: 2, sku: 'GR-100', name: 'Hand grinder', active: true, categoryId: 2, price: { amount: 64, currency: 'EUR' } },
++  { id: 1, sku: 'BEAN-1KG', name: 'Espresso beans 1kg', description: 'Dark roast for espresso.', active: true, categoryId: 1, price: { amount: 18.9, currency: 'EUR' } },
++  { id: 2, sku: 'GR-100', name: 'Hand grinder', description: 'Steel burrs.', active: true, categoryId: 2, price: { amount: 64, currency: 'EUR' } },
+   { id: 3, sku: 'SAMPLE-1', name: 'Free sample', active: true, categoryId: 1, price: undefined },
+ ]
++
++/** count made-up products "Product 1" … "Product N", category 1. */
++export function manyProducts(count: number) {
++  return Array.from({ length: count }, (_, i) => ({
++    id: i + 1,
++    sku: `MANY-${i + 1}`,
++    name: `Product ${i + 1}`,
++    active: true,
++    categoryId: 1,
++    price: { amount: 1, currency: 'EUR' },
++  }))
++}
++
++/**
++ * Answers GET /api/products from products in pages, as catalog-service does
++ * (page from 0, total of all). total can be given larger than the list.
++ */
++export function pagedProducts(products: unknown[], total = products.length) {
++  return (query: { page?: number; pageSize?: number }) => {
++    const page = query.page ?? 0
++    const pageSize = query.pageSize ?? 20
++    const items = products.slice(page * pageSize, (page + 1) * pageSize)
++    return ok({ items, total, page, pageSize })
++  }
++}
