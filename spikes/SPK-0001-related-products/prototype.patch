@@ -1,0 +1,210 @@
+diff --git a/scripts/related-lists.mjs b/scripts/related-lists.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f4ea5e9456fd476b5b1de33e4d8161f87be213eb
+--- /dev/null
++++ b/scripts/related-lists.mjs
+@@ -0,0 +1,27 @@
++// SPIKE SPK-0001 C-1 (throwaway). Prints, for every product of the catalog,
++// its hand-picked related list next to its same-category list, as Markdown.
++//
++//   node scripts/related-lists.mjs [catalogBaseUrl] > lists.md
++//
++// Needs the dev stack's catalog-service with the seed (default :7082).
++import { readFile } from 'node:fs/promises'
++
++const base = process.argv[2] ?? process.env.CATALOG_API_URL ?? 'http://localhost:7082'
++const links = JSON.parse(await readFile(new URL('../src/lib/related-links.json', import.meta.url), 'utf8'))
++
++const res = await fetch(`${base}/api/products?activeOnly=false&pageSize=200`)
++if (!res.ok) throw new Error(`GET /api/products: ${res.status}`)
++const products = (await res.json()).items ?? []
++const byId = new Map(products.map((p) => [p.id, p]))
++
++const orderable = (p) => p.active && p.price
++const label = (p) => `${p.name} (${p.id}${orderable(p) ? '' : p.active ? ', no price' : ', inactive'})`
++const list = (ps) => ps.map(label).join('; ') || '—'
++
++console.log('| Product | Orderable | Hand-picked | Same category | Hand-picked sensible? | Same category sensible? |')
++console.log('|---|---|---|---|---|---|')
++for (const p of products) {
++  const picked = (links[String(p.id)] ?? []).map((id) => byId.get(id) ?? { id, name: '?' })
++  const same = products.filter((o) => o.id !== p.id && p.categoryId != null && o.categoryId === p.categoryId)
++  console.log(`| ${label(p)} | ${orderable(p) ? 'yes' : 'no'} | ${list(picked)} | ${list(same)} | | |`)
++}
+diff --git a/src/lib/related-links.json b/src/lib/related-links.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..7426f08512632fc56c13934f8045de3183110367
+--- /dev/null
++++ b/src/lib/related-links.json
+@@ -0,0 +1,3 @@
++{
++  "6": [12, 11]
++}
+diff --git a/src/lib/related.test.ts b/src/lib/related.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8d8b89fa04a1d1052b4dd151037c2482f179d584
+--- /dev/null
++++ b/src/lib/related.test.ts
+@@ -0,0 +1,33 @@
++import { describe, expect, it } from 'vitest'
++import type { Product } from '../api/client'
++import { relatedFor } from './related'
++
++// SPK-0001 C-2. The seed's traps: the dripper (6) links to paper filters
++// (12, no price) and the old hand grinder (11, inactive). The order form only
++// keeps priced products of the active-only list, so neither is orderable.
++const p = (id: number): Product => ({ id, name: `P${id}`, active: true, price: { amount: id, currency: 'EUR' } })
++const orderable = [1, 2, 3, 4, 5, 6, 7].map(p)
++
++describe('relatedFor', () => {
++  it('drops linked products that are not orderable', () => {
++    expect(relatedFor([6], orderable, { '6': [12, 11] })).toEqual([])
++  })
++
++  it('keeps orderable links in link order and skips the rest', () => {
++    expect(relatedFor([6], orderable, { '6': [12, 3, 11, 1] }).map((x) => x.id)).toEqual([3, 1])
++  })
++
++  it('merges links of the whole cart, without duplicates or products in the cart', () => {
++    const map = { '1': [2, 3], '2': [1, 3, 4] }
++    expect(relatedFor([1, 2], orderable, map).map((x) => x.id)).toEqual([3, 4])
++  })
++
++  it('caps the list at 4', () => {
++    const map = { '1': [2, 3, 4], '7': [5, 6, 2] }
++    expect(relatedFor([1, 7], orderable, map).map((x) => x.id)).toEqual([2, 3, 4, 5])
++  })
++
++  it('gives nothing for an empty cart', () => {
++    expect(relatedFor([], orderable, { '1': [2] })).toEqual([])
++  })
++})
+diff --git a/src/lib/related.ts b/src/lib/related.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca20c0eff024c957e74ed2be5acf557feeeb52f1
+--- /dev/null
++++ b/src/lib/related.ts
+@@ -0,0 +1,35 @@
++import type { Product } from '../api/client'
++import links from './related-links.json'
++
++// SPIKE SPK-0001 (sketch): hand-picked links kept in a static file. For real
++// they would live in catalog-service.
++export type RelatedLinks = Record<string, number[]>
++
++export const MAX_RELATED = 4
++
++/**
++ * Products that go with the ones in the cart: the links of every product in
++ * `productIds`, in link order, without products already in the cart and
++ * without products not in `orderable` (inactive or unpriced). At most 4.
++ */
++export function relatedFor(
++  productIds: number[],
++  orderable: Product[],
++  map: RelatedLinks = links as RelatedLinks,
++): Product[] {
++  const inCart = new Set(productIds)
++  const byId = new Map(orderable.filter((p) => p.id != null).map((p) => [p.id!, p]))
++  const seen = new Set<number>()
++  const result: Product[] = []
++  for (const id of productIds) {
++    for (const linked of map[String(id)] ?? []) {
++      if (inCart.has(linked) || seen.has(linked)) continue
++      const product = byId.get(linked)
++      if (!product) continue
++      seen.add(linked)
++      result.push(product)
++      if (result.length === MAX_RELATED) return result
++    }
++  }
++  return result
++}
+diff --git a/src/pages/OrderFormPage.test.tsx b/src/pages/OrderFormPage.test.tsx
+index 51b1525669e1100c725d783a12b3b0218b7d5348..670f8a2808ea22f3e99e938423f5665bb24207be 100644
+--- a/src/pages/OrderFormPage.test.tsx
++++ b/src/pages/OrderFormPage.test.tsx
+@@ -78,4 +78,32 @@ describe('OrderFormPage', () => {
+ 
+     expect(screen.getByRole('button', { name: 'Place order' })).toBeDisabled()
+   })
++
++  // SPK-0001 C-3, C-4. Links come from the mocked related-links.json below.
++  it('shows no related block with an empty cart', async () => {
++    renderPage()
++    await screen.findByText('Hand grinder')
++
++    expect(screen.queryByRole('heading', { name: 'Goes well with' })).not.toBeInTheDocument()
++    expect(screen.getByRole('status')).toBeEmptyDOMElement()
++  })
++
++  it('adds a related product to the order in one click', async () => {
++    renderPage()
++    const grinder = await screen.findByLabelText('Quantity of Hand grinder')
++    await userEvent.type(grinder, '1')
++
++    const block = screen.getByRole('region', { name: 'Goes well with' })
++    expect(block).toHaveTextContent('Espresso beans 1kg')
++    expect(block).not.toHaveTextContent('Free sample')
++
++    await userEvent.click(screen.getByRole('button', { name: 'Add Espresso beans 1kg' }))
++
++    expect(screen.getByLabelText('Quantity of Espresso beans 1kg')).toHaveValue(1)
++    expect(screen.getByTestId('order-total')).toHaveTextContent('€82.90')
++    expect(screen.getByRole('status')).toHaveTextContent('Added Espresso beans 1kg')
++    expect(screen.queryByRole('region', { name: 'Goes well with' })).not.toBeInTheDocument()
++  })
+ })
++
++vi.mock('../lib/related-links.json', () => ({ default: { '2': [3, 1] } }))
+diff --git a/src/pages/OrderFormPage.tsx b/src/pages/OrderFormPage.tsx
+index ad713d41386434fd9fa556e6520258b12cd9ee36..c7add662739315386bd1cadf4cae1ac123f05812 100644
+--- a/src/pages/OrderFormPage.tsx
++++ b/src/pages/OrderFormPage.tsx
+@@ -4,6 +4,7 @@ import { catalogApi, errorMessage, ordersApi, type Product } from '../api/client
+ import { cartTotal, setQuantity, toOrderLines, type Cart } from '../lib/cart'
+ import { getCustomerId, setCustomerId } from '../lib/customer'
+ import { formatMoney } from '../lib/money'
++import { relatedFor } from '../lib/related'
+ 
+ export default function OrderFormPage() {
+   const navigate = useNavigate()
+@@ -37,6 +38,13 @@ export default function OrderFormPage() {
+   const lines = toOrderLines(cart)
+   const total = cartTotal(cart, (id) => priceById.get(id))
+   const currency = products[0]?.price?.currency
++  const related = relatedFor(lines.map((l) => l.productId), products)
++  const [announcement, setAnnouncement] = useState('')
++
++  function addRelated(p: Product) {
++    setCart((c) => setQuantity(c, p.id!, 1))
++    setAnnouncement(`Added ${p.name}`)
++  }
+ 
+   async function onSubmit(event: FormEvent) {
+     event.preventDefault()
+@@ -101,6 +109,24 @@ export default function OrderFormPage() {
+           </tbody>
+         </table>
+ 
++        {/* SPIKE SPK-0001: hand-picked links from a static file, hard-coded English. */}
++        {related.length > 0 && (
++          <section aria-labelledby="related-heading" style={{ marginTop: '1rem' }}>
++            <h2 id="related-heading">Goes well with</h2>
++            <ul>
++              {related.map((p) => (
++                <li key={p.id}>
++                  {p.name} {formatMoney(p.price?.amount, p.price?.currency)}{' '}
++                  <button type="button" aria-label={`Add ${p.name}`} onClick={() => addRelated(p)}>
++                    Add
++                  </button>
++                </li>
++              ))}
++            </ul>
++          </section>
++        )}
++        <p role="status">{announcement}</p>
++
+         <div className="toolbar" style={{ marginTop: '1rem' }}>
+           <strong data-testid="order-total">Total: {formatMoney(total, currency)}</strong>
+           <button type="submit" className="primary" disabled={submitting || lines.length === 0}>

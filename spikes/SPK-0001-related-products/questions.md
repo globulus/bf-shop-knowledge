@@ -29,3 +29,13 @@ Hand-picked links work for a dozen products. For hundreds, rules per category or
 - Not known yet
 
 **Answer** (the suggestion, taken by globulus, 2026-12-14): Under ~100 products; staff keep the links by hand
+
+## 4. How should the builder see the seeded catalog for SPK-0001's C-1? Neither the dev-env repo's seed/catalog.sql nor a running dev stack is reachable from this run.
+
+The plan has the builder write related-links.json from the seed's 12 product names and descriptions, then run scripts/related-lists.mjs against the seeded catalog-service (:7082). In this run, reads outside the web worktree and the spike folder were refused. Nothing listens on :7082, `docker compose ls -a` lists no projects, and the plan forbids touching the dev environment. Everything else is built and committed (b52e21e, 6ab2ff4).
+
+- Start and seed the dev-env stack before the next build run (also enables the C-3 check by hand and the e2e run for C-4) *(suggested)*
+- Give the builder read access to the dev-env repo (seed/catalog.sql) and a way to start the stack with docker compose
+- Paste the 12 seeded products (id, name, category, active, price) into the spike's questions.md
+
+**Not answered yet.**

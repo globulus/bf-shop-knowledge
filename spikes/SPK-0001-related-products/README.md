@@ -2,10 +2,10 @@
 id: SPK-0001
 kind: tied
 effort: sketch
-state: running
+state: waiting
 verdict: null
 repo: web
-base: null
+base: 38105a3b229d27c7eebe0b62527c99dd94347366
 promoted: null
 ---
 
@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-994). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: at its build.
+Now: waits for 1 answer(s).
 
 | File | What it holds |
 |---|---|
@@ -23,3 +23,6 @@ Now: at its build.
 | [research.md](research.md) | what the web said, with its sources |
 | [questions.md](questions.md) | what the agents asked, and people's answers |
 | [plan.md](plan.md) | the claims, and how each is proven |
+| [build.md](build.md) | the builder's report: how to start the prototype |
+| [files.md](files.md) | each file of the prototype, and whether to keep it |
+| [prototype.patch](prototype.patch) | the prototype's code, as a patch of the repo |
