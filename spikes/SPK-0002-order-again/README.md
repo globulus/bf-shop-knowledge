@@ -13,7 +13,7 @@ promoted: null
 
 > A research spike (Globuli, D-997). Nothing here is a requirement, a decision or a design of the product: it shows what was tried and what came of it.
 
-Now: at its review.
+Now: at its build.
 
 | File | What it holds |
 |---|---|
@@ -26,6 +26,7 @@ Now: at its review.
 | [plan.md](plan.md) | the claims, and how each is proven |
 | [build.md](build.md) | the builder's report: how to start the prototype |
 | [tests.md](tests.md) | each claim, tried by an agent that did not build it |
+| [review.md](review.md) | how far the code is from one the product would merge |
 | [evidence/](evidence/) | what shows the claims: screenshots, and the builder's lists and measurements in `build/` |
 | [files.md](files.md) | each file of the prototype, and whether to keep it |
 | [prototype.patch](prototype.patch) | the prototype's code, as a patch of the repo |
