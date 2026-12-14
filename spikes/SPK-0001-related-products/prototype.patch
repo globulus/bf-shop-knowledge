@@ -1,23 +1,59 @@
 diff --git a/scripts/related-lists.mjs b/scripts/related-lists.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4ea5e9456fd476b5b1de33e4d8161f87be213eb
+index 0000000000000000000000000000000000000000..6e705e05848d0d6fe202dc1d3abc739f2bc07ed1
 --- /dev/null
 +++ b/scripts/related-lists.mjs
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,63 @@
 +// SPIKE SPK-0001 C-1 (throwaway). Prints, for every product of the catalog,
 +// its hand-picked related list next to its same-category list, as Markdown.
 +//
 +//   node scripts/related-lists.mjs [catalogBaseUrl] > lists.md
++//   node scripts/related-lists.mjs --seed <dev-env>/seed/catalog.sql > lists.md
 +//
-+// Needs the dev stack's catalog-service with the seed (default :7082).
++// The first needs the dev stack's catalog-service with the seed (default
++// :7082). The second reads the seed file itself, for when no stack runs.
 +import { readFile } from 'node:fs/promises'
 +
-+const base = process.argv[2] ?? process.env.CATALOG_API_URL ?? 'http://localhost:7082'
 +const links = JSON.parse(await readFile(new URL('../src/lib/related-links.json', import.meta.url), 'utf8'))
 +
-+const res = await fetch(`${base}/api/products?activeOnly=false&pageSize=200`)
-+if (!res.ok) throw new Error(`GET /api/products: ${res.status}`)
-+const products = (await res.json()).items ?? []
++async function fromApi(base) {
++  const res = await fetch(`${base}/api/products?activeOnly=false&pageSize=200`)
++  if (!res.ok) throw new Error(`GET /api/products: ${res.status}`)
++  return (await res.json()).items ?? []
++}
++
++// Just enough of a parser for dev-env's seed/catalog.sql. The price is the
++// one still valid (valid_to NULL), as the catalog API would serve it.
++async function fromSeed(path) {
++  const sql = await readFile(path, 'utf8')
++  const block = (table) => sql.split(/insert into /i).find((b) => b.startsWith(`${table} `)) ?? ''
++  const categories = new Map(
++    [...block('categories').matchAll(/\((\d+),\s*'([^']*)'/g)].map((m) => [Number(m[1]), m[2]]),
++  )
++  const prices = new Map()
++  for (const m of block('prices').matchAll(/\(\d+,\s*(\d+),\s*([\d.]+),\s*'(\w+)',\s*'[^']*',\s*NULL\)/g)) {
++    prices.set(Number(m[1]), { amount: Number(m[2]), currency: m[3] })
++  }
++  const productRow = /\((\d+),\s*'[^']*',\s*'([^']*)',\s*(?:NULL|'[^']*'),\s*(\d+|NULL),\s*(true|false)\)/g
++  return [...block('products').matchAll(productRow)].map((m) => {
++    const id = Number(m[1])
++    const categoryId = m[3] === 'NULL' ? null : Number(m[3])
++    return {
++      id,
++      name: m[2],
++      categoryId,
++      categoryName: categories.get(categoryId),
++      active: m[4] === 'true',
++      price: prices.get(id),
++    }
++  })
++}
++
++const seedAt = process.argv.indexOf('--seed')
++const products =
++  seedAt >= 0
++    ? await fromSeed(process.argv[seedAt + 1])
++    : await fromApi(process.argv[2] ?? process.env.CATALOG_API_URL ?? 'http://localhost:7082')
 +const byId = new Map(products.map((p) => [p.id, p]))
 +
 +const orderable = (p) => p.active && p.price
@@ -33,19 +69,30 @@ index 0000000000000000000000000000000000000000..f4ea5e9456fd476b5b1de33e4d8161f8
 +}
 diff --git a/src/lib/related-links.json b/src/lib/related-links.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..7426f08512632fc56c13934f8045de3183110367
+index 0000000000000000000000000000000000000000..522ea22ae00648763db475bed4e947e7f0347e81
 --- /dev/null
 +++ b/src/lib/related-links.json
-@@ -0,0 +1,3 @@
+@@ -0,0 +1,14 @@
 +{
-+  "6": [12, 11]
++  "1": [9, 8, 5],
++  "2": [6, 10, 4],
++  "3": [7, 4],
++  "4": [2, 1, 6],
++  "5": [1, 9, 10],
++  "6": [12, 2, 11],
++  "7": [2, 4, 10],
++  "8": [1, 9],
++  "9": [1, 8, 5],
++  "10": [6, 2, 12],
++  "11": [2, 1],
++  "12": [6, 2]
 +}
 diff --git a/src/lib/related.test.ts b/src/lib/related.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8d8b89fa04a1d1052b4dd151037c2482f179d584
+index 0000000000000000000000000000000000000000..32d89af7c29f3ffc10d6d2a2cc037cfd68c516d7
 --- /dev/null
 +++ b/src/lib/related.test.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,44 @@
 +import { describe, expect, it } from 'vitest'
 +import type { Product } from '../api/client'
 +import { relatedFor } from './related'
@@ -73,6 +120,17 @@ index 0000000000000000000000000000000000000000..8d8b89fa04a1d1052b4dd151037c2482
 +  it('caps the list at 4', () => {
 +    const map = { '1': [2, 3, 4], '7': [5, 6, 2] }
 +    expect(relatedFor([1, 7], orderable, map).map((x) => x.id)).toEqual([2, 3, 4, 5])
++  })
++
++  it('never shows the seed traps with the real link map', () => {
++    // Seed: 1-10 active and priced, 11 inactive, 12 without a price.
++    const seedOrderable = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(p)
++    for (let id = 1; id <= 12; id++) {
++      const ids = relatedFor([id], seedOrderable).map((x) => x.id)
++      expect(ids).not.toContain(11)
++      expect(ids).not.toContain(12)
++    }
++    expect(relatedFor([6], seedOrderable).map((x) => x.id)).toEqual([2])
 +  })
 +
 +  it('gives nothing for an empty cart', () => {

@@ -4,9 +4,9 @@
 
 | File | Mark | What to know |
 |---|---|---|
-| `scripts/related-lists.mjs` | throwaway | C-1 script printing hand-picked vs same-category lists; never run (from 6ab2ff4) |
-| `src/lib/related-links.json` | throwaway | incomplete, only the dripper's trap links; the seed catalog was never reachable |
-| `src/lib/related.test.ts` | throwaway | unit tests for the C-2 traps (from b52e21e) |
-| `src/lib/related.ts` | throwaway | relatedFor() merges hand-picked links, drops in-cart and unorderable products, caps at 4 (from b52e21e) |
-| `src/pages/OrderFormPage.test.tsx` | throwaway | new component tests for C-3; existing tests untouched (from b52e21e) |
-| `src/pages/OrderFormPage.tsx` | throwaway | 'Goes well with' block with hard-coded English text (from b52e21e) |
+| `scripts/related-lists.mjs` | throwaway | C-1 comparison script, with an API mode and a --seed SQL-parsing mode |
+| `src/lib/related-links.json` | throwaway | hand-picked links for the 12 demo-seed products; for real these belong in a catalog-service table |
+| `src/lib/related.test.ts` | needs work | covers C-2's traps, including with the real seed map; the seed-map test goes when the map moves to the backend |
+| `src/lib/related.ts` | needs work | relatedFor() logic is sound and tested, but it reads a static JSON map; for real it takes links from a catalog endpoint |
+| `src/pages/OrderFormPage.test.tsx` | needs work | two added tests for C-3/C-4 rely on a mocked related-links.json |
+| `src/pages/OrderFormPage.tsx` | needs work | the block works, but its text is hard-coded English (no localization mechanism yet), it uses inline styles, and the state hook is declared mid-body |
