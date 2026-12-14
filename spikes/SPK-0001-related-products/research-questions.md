@@ -2,7 +2,7 @@
 
 Each question stands by itself.
 
-1. For a small online shop with roughly 100 products and few orders, which
+1. For a small online the product with roughly 100 products and few orders, which
    "related products" approaches work: hand-picked links, same category,
    rules such as "accessories for this kind of product", or "bought
    together" from order history? From how much order history on does
@@ -11,7 +11,7 @@ Each question stands by itself.
    "related products" or "frequently bought together" blocks raise average
    order value or items per order? Does it differ between similar
    alternatives and complementary items?
-3. Where on an online shop's pages do related-product blocks raise order
+3. Where on an online the product's pages do related-product blocks raise order
    size most: the product detail page, the cart or checkout page, or just
    after an item is added? Are there known downsides, such as more abandoned
    checkouts when suggestions appear on the cart?
