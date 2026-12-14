@@ -8,7 +8,7 @@ An automatic calendar means bundling holiday rules, whose data licence is share-
 - The widget computes one country's public holidays, and the owner adds their own exceptions
 - Both, with a choice of country
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): The owner lists closed or changed dates and date ranges by hand
 
 ## 2. Who changes the hours, and is editing a small block of text (JSON) inside the pasted snippet acceptable for them?
 
@@ -18,7 +18,7 @@ A form is extra work but stays serverless. A hosted place contradicts 'without a
 - No: they need a simple form that produces the snippet
 - No: they need a hosted place to change hours without touching the site
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Yes: the owner or their web person edits the text in the snippet, guided by a README
 
 ## 3. For a visitor in another time zone, should the times shown be the cafe's local times?
 
@@ -27,7 +27,7 @@ This decides the wording and one more case to test. The plan goes with the cafe'
 - The cafe's local times only (e.g. 'Opens at 08:00') *(suggested)*
 - The cafe's local times, plus the visitor's own time when it differs
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): The cafe's local times only (e.g. 'Opens at 08:00')
 
 ## 4. Which languages must the widget speak first?
 
@@ -37,4 +37,4 @@ Day names and times come from the browser. Only the few labels need translating.
 - English only
 - A list you give us
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): English and Croatian
