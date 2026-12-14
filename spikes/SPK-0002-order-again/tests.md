@@ -1,56 +1,34 @@
-# SPK-0002 "Order again", go 2: test report
+# SPK-0002 go 2 — test report (RUN-20261214T152743Z-spike-tester)
 
-Run RUN-20261214T151752Z-spike-tester, effort `feature`, branch `spike/SPK-0002` at `7f027f7`.
+Effort `feature`, tied spike, repo `web`, branch `spike/SPK-0002` at `62e4893`.
+No stack exists (the plan says so): the claims are proven in Vitest with mocked APIs, so I did the same, with my own tests and my own data.
 
 ## Claims
 
-Everything ran against mocked APIs (no stack exists). Besides the builder's Vitest suite
-(84/84 pass, re-run by me), I wrote Playwright tests of my own, in `spike-tests/` (made-up
-shop: customer `cust-b`, products Zebra mug / Alpha tea / Mango jam, orders 50-53). They load
-the **built app** (`dist/`) in the real browser and mock both APIs with `page.route`. 12/12 pass.
-Real timers were used for the 10 s limits (no fake timers).
-
 | Claim | Result | What I did | What I saw |
 |---|---|---|---|
-| C-1 to C-7 (go 1) | holds | Re-ran the suite; read the go-1 tests against the wording; in the browser filled order 50 (changed price, price old to new, total at today's price), nothing-orderable order 51 (stays on the list, named), placed the filled form | All green. Left-out and price notices shown; the order placed had customer `cust-b` and 3 lines. Screenshots C-13-filled-review.png, C-15-handed-over-notice.png |
-| C-8 refused at placing | holds | Filled from order 50, made Mango jam inactive, answered the first POST with 422 + `productId` 43, clicked again. Also: plain form with a picked product refused; 422 without `productId`; 500; refused product that is the only line, with its reason lookup never answering | Error "Mango jam: no longer sold. It was taken out of the order. You can place the order again."; no raw "is not available"; Mango jam 0, total €35 to €31, Zebra mug 2 / Alpha tea 3 / customer `cust-b` kept; nothing placed on the first click; 2nd POST had only products 42 and 41. Plain form: same. Other errors show `errorMessage` as before. Lookup hanging: after 10 s "Cocoa: can't be ordered at the moment", Place order disabled. C-8-refused-at-placing.png |
-| C-9 no input during check | holds | Held back the old order's answer, opened `/orders/new?from=50` | `aria-busy="true"` on the form; every quantity input, Customer ID and Place order disabled, loaded products shown; after the answer enabled, quantities filled. After a timed-out order: enabled, empty. C-9-busy-form.png |
-| C-10 time limit | holds | Product 43's lookup never answering; old order 52 never answering, on the form and on the list (real 10 s) | Form busy up to ~10 s, then filled with "Mango jam: couldn't be checked" and the rest in. Order timeout: "Could not load order #52." on the form (inputs enabled, empty) and on the list (button enabled, "Checking order #52…" gone). C-10-lookup-timeout.png, C-10-order-timeout-list.png |
-| C-11 one check at a time, none after leaving | holds | List of three rows, order 53's answer held; clicked one row, then left by the nav link and released the answer | All three "Order again" buttons disabled; after leaving, the URL did not change and no form opened. C-11-all-disabled.png. (The abort of the request itself is seen only in the builder's unit test.) |
-| C-12 old order's customer | holds | Remembered `cust-a` (by placing a plain order), then `?from=50` (order of `cust-b`) | Form shows `cust-b`, editable; plain form still shows `cust-a`. Placed re-order sent `cust-b` |
-| C-13 easy review | holds | Order 50 lines Zebra, Alpha, Mango (Z, A, M by line order); list sorted by name | Rows: Zebra mug, Alpha tea, Mango jam, then Biscuit tin, Cocoa, Honey; "€4.00, was €3.50"; notice amber (`notice-warning`, `rgb(255,243,205)` on text `rgb(34,34,34)`: readable). Phone width 375 px readable. C-13-filled-review.png, C-13-phone-width.png |
-| C-14 focus to notice | holds | Filled form; nothing-orderable on the list and via hand-over; plain form | Focus on "Filled in from order #50…" (visible ring) and on "Nothing of order #51 can be ordered any more:"; on the plain form focus stays on `BODY` |
-| C-15 notice once | holds | Opened `/orders/new?from=51` (redirect), checked `history.state`, went to `/products`, back, reload | Notice shown once; `history.state.usr` null; after back and after reload no notice |
-| C-16 every line accounted for | holds (page and unit level) | Order 51 with an inactive and a missing product: both named. Read the unit tests (line without id, without name, duplicates, each reason) and the code; ran them | Named in the notice. Order with no lines tested only by the builder's Vitest test (keeps list + sentence): passes |
-| C-17 nothing changes | holds | `git diff 38105a3` on the existing test files; `npm run lint`; `npm run build` | Existing test files: only import lines and new `describe` blocks added, no existing line changed; no existing e2e spec touched. Lint clean, build clean (type-checks `e2e/reorder.spec.ts`) |
-| Answer "Yes" | holds, as far as mocks go | see above | Every case ends in a state a customer can act on with the APIs as they are |
+| C-1..C-7 (go 1) | holds (in mocks) | `npm test` (90/90); my own tests for nothing-orderable on the list (refused products named, focus on notice, stays on the list), the plain form and the `role="status"` region; read the diff of the go-1 test blocks | Own tests pass. Not seen in a browser or against real services. |
+| C-8 refused at placing | holds (in mocks) | Own test: order 501 filled, 422 with `productId` 44 (Honey, now inactive), second click | Error "Honey: no longer sold. It was taken out of the order. You can place the order again."; the raw 422 text is not shown; Honey 0, the others and the Customer ID kept; total dropped to €19.90; the 2nd POST had products 41 and 42 only. A 422 without `productId` shows its detail as on `main`. On the plain form a refused picked product (60) is named and zeroed. |
+| C-9 nothing overwritten, busy form | holds (in mocks) | Own tests: old order held back, then answered; failed check; `?from=` changed in place (plain → re-order → other order) | While held: `aria-busy="true"`, quantity inputs, Customer ID and "Place order" disabled, loaded products shown. After: enabled, plan quantities. Failed check: enabled, empty. Switching `from` in one router gives a fresh form each time, with no leftover customer or quantities (the go-1 finding is fixed). |
+| C-10 time limit | holds (in mocks) | Own tests with fake timers: one product lookup never answers; the old order never answers (form and list) | Nothing changes at 9999 ms; at the limit the stuck product is "Oat milk 1l: couldn't be checked" and the rest is filled. The form shows an error, with inputs enabled and empty, and is not busy. The list shows "Checking order #502…" and then an error, with the buttons enabled. |
+| C-11 one check, abort on leave | holds (in mocks) | Own test: list with 4 rows; click one; unmount; answer late | All 4 "Order again" buttons disabled; the request's signal is aborted on unmount; the late answer navigates nowhere. |
+| C-12 old order's customer | holds (in mocks) | Own test: remembered `remembered-A`, order of `cust-Q` | Form shows `cust-Q`, the field is editable, the POST sends the edited value and remembers it; the plain form shows `remembered-A`. |
+| C-13 easy review | holds (in code and class names only) | Own test: lines Rye, Oat, Honey (by name: Honey, Oat, Rye), Honey 8→9 | Rows: Rye, Oat, Honey, then the other products; "€9.00, was €8.00" on Honey only; `notice-warning` when something changed, plain `notice` when not. The look and contrast were not seen (no screenshot, see below). |
+| C-14 focus to notice | holds (in mocks) | Own tests | Focus on "Filled in from order #N…" after filling; on the list on "Nothing of order #502 can be ordered any more:"; the plain form leaves focus on `body`. |
+| C-15 hand-over shown once | holds (in mocks) | Own test with a `useLocation` probe: `/orders/new?from=502` | The list shows the notice and `state` becomes null. I did not test a re-render from back/forward on a real history. |
+| C-16 every line accounted for | holds | Own unit tests of `planReorder` with other data: 2 lines without `productId` (with and without a name), a repeated product, a line with no quantity, one with quantity 0, an inactive and a missing product, sums over 999; page test for an order with no lines | 7 distinct items = 1 in the cart plus 6 named. A product with a quantity on one line and none on another is kept. The sum is capped at 999. "Order #503 has no products to order again." (the go-1 finding is fixed). |
+| C-17 nothing changes for others | holds | `git diff 38105a3` of the existing test files; `npm run lint`; `npm run build` | Only 8 lines were removed from existing test files, all of them import lines. Lint is clean, the build passes (e2e type-checks), 90/90. `e2e/reorder.spec.ts` was not run (no stack). |
+
+Not checked: breaking a rule on purpose to see my own test fail (C-8, C-9, C-10). The plan asks for it. My tools refused me editing prototype files, so I did not do it. The builder reports doing it for its own tests.
+
+No screenshots: nothing runs that shows data (no orders-service or catalog-service), and the plan names the look as faked. I did not mock the network into a browser.
 
 ## Beyond the claims
 
-- **Not done: breaking the rules on purpose.** The plan asks the tester to break the rule behind
-  C-8, C-9, C-10 once and see a test fail. Editing prototype files was refused in this run, so I
-  did not. My browser tests assert exactly those rules, but I did not see them fail. The builder
-  reports having done it (12 failing tests); I did not check that.
-- Not run: `e2e/reorder.spec.ts` (needs the seeded stack; none available), no screen reader.
-- Starting a server from this sandbox did not work (a server started could not be reached by
-  Playwright), so my specs serve `dist/` through `page.route`. They run against the production
-  build, not a real network.
-- Minor (polish): after a product is refused at placing and taken out, the notice above still
-  lists its price change ("Mango jam: €3.50 to €4.00") and its row still shows "was €3.50".
-  Harmless.
-- Builder's own admitted gaps stand: the usual path may wait up to 2 x 10 s; a `?from=` change on
-  a mounted form keeps the old notice until the new check ends; an old line with quantity 0 or
-  missing lands in neither list.
+- When the old order is not found (404), the form shows the server's own message (for example "not found") and not "Could not load order #N.". This follows `errorMessage` as on `main`. The fallback text is for a timeout or a network error only. Not a fault.
+- `whyRefused` after a 422 does a lookup that can take up to 10 s, during which "Placing…" shows. Fine.
 
 ## How it was run
 
-```
-npm test            # 84 passed
-npm run lint        # clean
-npm run build       # clean (writes dist/, which my specs serve)
-npx playwright test -c spike-tests/browser.config.ts   # 12 passed, ~46 s
-```
-
-My tests: `spike-tests/reorder-browser.spec.ts`, `spike-tests/browser.config.ts`.
-Screenshots: `/Users/gordan/.globuli-bf/spikes/SPK-0002/runs/10-test/screenshots/`.
-Nothing was left running; the prototype's source is unchanged (`git status`: only `spike-tests/` is new).
+- `npm test`, `npm run lint`, `npm run build` from the repo root.
+- My tests: `npx vitest run --config spike-tests/vitest.config.ts`. 17/17 pass; they are in `spike-tests/` of the workspace (`reorder.claims.test.tsx`, uncommitted).
