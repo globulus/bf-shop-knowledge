@@ -58,4 +58,4 @@ At 2026-12-14 ~11:56 a fetch of http://localhost:7082/api/products?activeOnly=fa
 - Start the stack and check it from the same machine and user the builder runs as (curl :7082/api/products) right before launching the run
 - Give the builder read access to the dev-env repo and permission to run its docker compose up
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Paste the 12 seeded products (id, name, description, category, active, price) into questions.md, so C-1 can be done offline now; C-3 by hand and C-4 e2e are left for the tester (suggested, since the stack failed to come up twice)
