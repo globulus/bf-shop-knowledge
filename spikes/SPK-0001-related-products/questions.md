@@ -78,4 +78,4 @@ The task input names no dev-env path, and no extra working directory points to i
 - Paste the 12 seeded products (id, name, description, category id/name, active, price) into questions.md
 - Start the seeded stack and check :7082 from the builder's user right before launching the run
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Add the dev-env repo (or just its seed/ folder) as an additional working directory of the build run and give its path in the task input
