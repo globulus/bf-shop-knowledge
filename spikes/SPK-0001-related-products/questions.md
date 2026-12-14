@@ -88,4 +88,4 @@ At 2026-12-14 ~12:02, :7082 returned ECONNREFUSED and `docker compose ls -a` lis
 - Fix the build run's config so the dev-env repo's seed/ folder is an additional working directory, and check that it shows up in the task input before the run is launched
 - Close C-1 as untestable in this setup and hand the spike to the tester with C-2/C-3 shown by unit tests only
 
-**Not answered yet.**
+**Answer** (globulus, 2026-12-14): Read the 12 products from seed/catalog.sql in the dev-env repo, which you can now read. No stack will be running: leave what needs one unchecked and say so in the report.
