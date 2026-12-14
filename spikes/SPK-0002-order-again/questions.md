@@ -47,4 +47,4 @@ The web shop has no login. The order list can show any customer's orders: its Cu
 - The customer ID remembered on this browser, as the order form does today
 - The old order's customer, and the field cannot be changed
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): The old order's customer, shown in the Customer ID field and still editable (suggested)
