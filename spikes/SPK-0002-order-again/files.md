@@ -12,5 +12,5 @@
 | `src/pages/OrderFormPage.test.tsx` | ready | adds a describe that changes ?from= within one router (New order link, Back, another order) |
 | `src/pages/OrderFormPage.tsx` | ready | keyed by ?from=, so the re-order state never outlives its URL (F-01 fixed); the rest as reviewed |
 | `src/pages/OrderListPage.test.tsx` | ready | page tests for C-10, C-11, C-14, C-15, C-16 |
-| `src/pages/OrderListPage.tsx` | ready | one check at a time, abort on leaving, focus to notice, handed-over notice shown once, no-lines sentence |
+| `src/pages/OrderListPage.tsx` | needs work | an error from a failed check stays after a later check (F-01), and the list's 'nothing can be ordered' notice still has the green success class `notice`, not `notice notice-warning`. |
 | `src/test/api-mock.ts` | ready | sample orders 13-16, refuse() for orders-service's 422, holdBack() for held-back answers |
