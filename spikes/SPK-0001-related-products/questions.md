@@ -38,4 +38,4 @@ The plan has the builder write related-links.json from the seed's 12 product nam
 - Give the builder read access to the dev-env repo (seed/catalog.sql) and a way to start the stack with docker compose
 - Paste the 12 seeded products (id, name, category, active, price) into the spike's questions.md
 
-**Not answered yet.**
+**Answer** (the suggestion, taken by globulus, 2026-12-14): Start and seed the dev-env stack before the next build run (also enables the C-3 check by hand and the e2e run for C-4)
